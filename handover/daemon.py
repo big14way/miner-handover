@@ -107,22 +107,16 @@ class Daemon:
 
     # ---- new server
     async def take_over(self, old):
-        c, me = self.cfg, self.key.ss58_address
+        c = self.cfg
         old_url = self.resolve(old.ip, old.port)
         self.relay.point(self.current.url, old_url)
-        async with bt.Subtensor(c.network) as client:
-            while True:
-                p = await chain.published(client, c.netuid, me)
-                if (p.ip, p.port) == (c.public_ip, c.listen_port):
+        while not self.stopping.is_set():
+            try:
+                if await self.change_address():
                     break
-                if p.blocks_to_wait:
-                    self.note(f"chain allows the next address change in {p.blocks_to_wait} blocks; waiting")
-                    await client.wait_for_block(p.now + p.blocks_to_wait)
-                ok, err = await chain.publish(client, c.netuid, c.public_ip, c.listen_port, self.key)
-                if ok:
-                    break
-                self.note(f"address not changed yet: {err}")
-                await asyncio.sleep(3)
+            except Exception as e:      # a dropped chain connection must not end the move
+                self.note(f"chain problem, trying again: {type(e).__name__}: {e}")
+            await asyncio.sleep(3)
         self.current.address = (c.public_ip, c.listen_port)
         moved_at = time.time()
         self.note("address published; the old server still answers anyone who has not moved")
@@ -154,6 +148,20 @@ class Daemon:
             self.note("move finished; old server told to stop")
         else:
             self.note("move finished; the old server can be stopped")
+
+    async def change_address(self):
+        c = self.cfg
+        async with bt.Subtensor(c.network) as client:
+            p = await chain.published(client, c.netuid, self.key.ss58_address)
+            if (p.ip, p.port) == (c.public_ip, c.listen_port):
+                return True
+            if p.blocks_to_wait:
+                self.note(f"chain allows the next address change in {p.blocks_to_wait} blocks; waiting")
+                await client.wait_for_block(p.now + p.blocks_to_wait)
+            ok, err = await chain.publish(client, c.netuid, c.public_ip, c.listen_port, self.key)
+        if not ok:
+            self.note(f"address not changed yet: {err}")
+        return ok
 
     # ---- commands
     def status(self):

@@ -30,12 +30,19 @@ class Miner:
     def alive(self):
         return self.proc is not None and self.proc.returncode is None
 
+    def last_line(self):
+        try:
+            lines = (Path(self.cfg.state_dir) / f"miner-{self.port}.log").read_text(errors="replace").strip().splitlines()
+            return lines[-1][:200] if lines else "it printed nothing"
+        except OSError:
+            return "no log"
+
     async def ready(self):
         """Waits until the port answers, then runs the owner's own check if there is one."""
         end = asyncio.get_running_loop().time() + self.cfg.ready_timeout
         while True:
             if not self.alive:
-                raise RuntimeError(f"new miner exited with code {self.proc.returncode}; see miner-{self.port}.log")
+                raise RuntimeError(f"miner exited with code {self.proc.returncode}: {self.last_line()} (full log: miner-{self.port}.log)")
             try:
                 _, w = await asyncio.open_connection(self.cfg.miner_host, self.port)
                 w.close()

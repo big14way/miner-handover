@@ -1,4 +1,4 @@
-"""python fake_miner.py PORT TAG MODE   modes: ok, bad (500 on work), crash (exits at once), stream"""
+"""python fake_miner.py PORT TAG MODE   modes: ok, bad (500 on work), slowbad (500 after 1.5 s), crash (exits at once), stream"""
 import asyncio, sys
 import uvicorn
 from starlette.applications import Starlette
@@ -12,7 +12,9 @@ if mode == "crash":
 
 async def work(r):
     body = await r.body()
-    if mode == "bad":
+    if mode == "slowbad":
+        await asyncio.sleep(1.5)
+    if mode in ("bad", "slowbad"):
         return JSONResponse({"error": "model failed"}, 500)
     if mode == "stream":
         async def parts():

@@ -53,7 +53,7 @@ async def running(c, **k):
 
 async def traffic(ports, seconds, out, who="5Validator"):
     """Steady requests; `ports` is a function so a validator can change where it calls."""
-    async with httpx.AsyncClient(timeout=3) as cl:
+    async with httpx.AsyncClient(timeout=10) as cl:
         async def one():
             try:
                 r = await cl.post(f"http://127.0.0.1:{ports()}/Ask", content=b"q", headers={"bt_header_dendrite_hotkey": who})
@@ -90,10 +90,11 @@ def test_update_misses_nothing(tmp_path):
     go(t())
 
 
+@pytest.mark.parametrize("trial", [0, 3])
 @pytest.mark.parametrize("mode", ["bad", "crash"])
-def test_broken_update_goes_back(tmp_path, mode):
+def test_broken_update_goes_back(tmp_path, mode, trial):
     async def t():
-        c, out = cfg(tmp_path), []
+        c, out = cfg(tmp_path, trial_requests=trial), []
         async with running(c) as x:
             job = asyncio.create_task(traffic(lambda: c.listen_port, 5, out))
             await d.call(x.key, f"http://127.0.0.1:{c.listen_port}", "update", {"start": cmd("v2", mode)})
@@ -101,6 +102,18 @@ def test_broken_update_goes_back(tmp_path, mode):
             await idle(x)
             assert set(out) == {"v1"}, collections.Counter(out)
             assert "old miner" in x.phase and x.saved_start() == cmd("v1")
+    go(t())
+
+
+@pytest.mark.parametrize("trial,ends", [(0, "went back"), (3, "kept the old miner: the new one failed")])
+def test_slow_failure_does_not_outlast_the_watch(tmp_path, trial, ends):
+    async def t():
+        c, out = cfg(tmp_path, watch_seconds=0.3, trial_requests=trial), []
+        async with running(c) as x:
+            job = asyncio.create_task(traffic(lambda: c.listen_port, 3, out))
+            await x.update(cmd("v2", "slowbad"))
+            await job
+            assert set(out) == {"v1"} and x.phase.startswith(ends), (x.phase, collections.Counter(out))
     go(t())
 
 
@@ -130,7 +143,7 @@ def test_signed_request_arrives_unchanged(tmp_path):
 
 def test_long_answer_survives_the_switch(tmp_path):
     async def t():
-        c = cfg(tmp_path, mode="stream", watch_seconds=0.3)
+        c = cfg(tmp_path, mode="stream", watch_seconds=0.3, min_good=0, trial_requests=0)
         async with running(c) as x, httpx.AsyncClient(timeout=10) as cl:
             job = asyncio.create_task(cl.get(f"http://127.0.0.1:{c.listen_port}/long"))
             await asyncio.sleep(0.2)
@@ -165,11 +178,22 @@ class FakeChain:
         self.waited, self.p.now = n - self.p.now, n
 
 
-@pytest.mark.parametrize("mode", ["ok", "bad"])
-def test_takeover(tmp_path, monkeypatch, mode):
+def test_trial_answers_never_reach_a_validator(tmp_path):
+    async def t():
+        c, out = cfg(tmp_path, trial_requests=10**6), []
+        async with running(c) as x:
+            job = asyncio.create_task(x.update(cmd("v2")))
+            await traffic(lambda: c.listen_port, 3, out)
+            assert x.relay.trial.good > 3 and set(out) == {"v1"}
+            job.cancel()
+    go(t())
+
+
+@pytest.mark.parametrize("mode,trial", [("ok", 3), ("ok", 0), ("bad", 0), ("bad", 3)])
+def test_takeover(tmp_path, monkeypatch, mode, trial):
     async def t():
         old_cfg, out = cfg(tmp_path / "old"), []
-        new_cfg = cfg(tmp_path / "new", "v2", mode, public_ip="127.0.0.2")
+        new_cfg = cfg(tmp_path / "new", "v2", mode, public_ip="127.0.0.2", trial_requests=trial)
         fc = FakeChain("127.0.0.1", old_cfg.listen_port, wait=20)
 
         async def published(client, *a): return fc.p
@@ -185,7 +209,13 @@ def test_takeover(tmp_path, monkeypatch, mode):
         async with running(old_cfg) as old:
             job = asyncio.create_task(traffic(lambda: where["port"], 7, out))
             await asyncio.sleep(0.5)
-            async with running(new_cfg, takeover=True) as new:
+            local = lambda ip, port: f"http://127.0.0.1:{port}"
+            old.resolve = local
+            async with running(new_cfg, takeover=True, resolve=local) as new:
+                if (mode, trial) == ("bad", 3):
+                    await job
+                    assert "failing its trial" in new.phase and set(out) == {"v1"} and fc.p.port == old_cfg.listen_port
+                    return
                 while fc.p.port != new_cfg.listen_port:
                     await asyncio.sleep(0.05)
                 await asyncio.sleep(1.5)

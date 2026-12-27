@@ -12,8 +12,8 @@ Going back is slow too. After an address change, the chain refuses another one f
 
 A small relay sits on the port validators call and passes their signed requests to your miner untouched.
 
-- **`handover update`** starts the new version beside the old one, switches to it, and keeps the old one ready. If the new version fails three requests in a row, or stops, the old one takes over again. Requests that failed on the new version are resent to the old one.
-- **`handover takeover`**, run on a new server, starts your miner there, waits until the chain allows the change, publishes the new address, and sends anything the new miner can't answer to the old server. It finishes only when every validator that used the old server has been answered by the new one.
+- **`handover update`** starts the new version beside the old one and gives it copies of real requests while the old one keeps answering. It takes over only after it has answered three of them. A version that fails its trial never reaches a validator. After the switch the old one stays ready until the new one has proved itself, and anything the new one fails is resent to it.
+- **`handover takeover`**, run on a new server, starts your miner there and asks the old server for copies of its requests as a trial. Then it waits until the chain allows the change and publishes the new address. The old server covers for the new one, and the move finishes only when every validator that used the old server has been answered by the new one.
 
 It works with miners on the v10 and v11 SDKs, because it runs as a separate program and never re-signs a request.
 
@@ -62,6 +62,7 @@ On a new server, with the same hotkey file and its own `public_ip`:
 
 ## Limits
 
+- During a trial your miner's work is done twice. If each request has a side effect, such as submitting a job, set `trial_requests = 0`.
 - An update needs room for two copies of the miner at once. If your GPU can't hold both, use a second server.
 - It sees errors and crashes, not wrong answers. Set `check` to a command that tests your miner's answers before the switch.
 - A slow request is not resent unless you set `first_byte_timeout`, because the first miner may still finish it.

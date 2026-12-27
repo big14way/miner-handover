@@ -23,6 +23,9 @@ class Config:
     check: str = ""                     # optional command; exit code 0 means the new miner is good
     ready_timeout: float = 600          # large models load slowly
     watch_seconds: float = 120          # how long the old miner stays as a safety net after a switch
+    trial_requests: int = 3             # copies of real requests the new miner must answer before it takes over; 0 = no trial
+    trial_timeout: float = 120          # a copy that takes longer than this counts as a failure
+    min_good: int = 3                   # real answers the new miner must give before the old one is stopped
     max_failures: int = 3               # failures in a row before going back
     first_byte_timeout: float = 0       # 0 = never resend a slow request
     drain_seconds: float = 60

@@ -1,4 +1,5 @@
 """The front door. Passes signed requests through byte for byte and resends to the fallback when the miner fails."""
+import asyncio
 import time
 from collections import Counter
 
@@ -11,12 +12,53 @@ VIA = b"x-handover-via"
 CALLERS = (b"x-bittensor-hotkey", b"bt_header_dendrite_hotkey")   # v11 and v10 SDK
 
 
+class Trial:
+    """Sends copies of real requests to a miner that is not in charge yet, and throws its answers away."""
+    MAX_OPEN = 8
+
+    def __init__(self, url, timeout):
+        self.url, self.timeout = url, timeout
+        self.good = self.bad = self.bad_in_a_row = 0
+        self.tasks = set()
+
+    def copy(self, relay, request, body):
+        if len(self.tasks) < self.MAX_OPEN:
+            t = asyncio.create_task(self._run(relay, request, body))
+            self.tasks.add(t)
+            t.add_done_callback(self.tasks.discard)
+
+    async def _run(self, relay, request, body):
+        ok = False
+        try:
+            async with asyncio.timeout(self.timeout):
+                up = await relay._send(self.url, request, body)
+                try:
+                    async for _ in up.aiter_raw():
+                        pass
+                    if 400 <= up.status_code < 500:
+                        return              # refused callers say nothing about the miner's health
+                    ok = up.status_code < 400
+                finally:
+                    await up.aclose()
+        except (httpx.HTTPError, TimeoutError):
+            pass
+        self.good += ok
+        self.bad += not ok
+        self.bad_in_a_row = 0 if ok else self.bad_in_a_row + 1
+
+    def close(self):
+        for t in list(self.tasks):
+            t.cancel()
+
+
 class Relay:
     def __init__(self, first_byte_timeout=0.0, max_failures=3):
         self.primary = None
+        self.trial = None
         self.fallback = None
         self.max_failures = max_failures
         self.failures = 0               # in a row, on the primary
+        self.good = 0                   # answered by the primary since the last switch
         self.on_revert = None           # called once when the primary is given up
         self.revert_allowed = False
         self.seen = {}                  # caller hotkey -> last request answered by the primary
@@ -28,7 +70,7 @@ class Relay:
             limits=httpx.Limits(max_connections=None, max_keepalive_connections=100), trust_env=False)
 
     def point(self, primary, fallback=None, revert=False):
-        self.primary, self.fallback, self.revert_allowed, self.failures = primary, fallback, revert, 0
+        self.primary, self.fallback, self.revert_allowed, self.failures, self.good = primary, fallback, revert, 0, 0
 
     async def _send(self, base, request, body):
         s = request.scope
@@ -55,6 +97,8 @@ class Relay:
     async def handle(self, request):
         body = await request.body()
         self.stats["requests"] += 1
+        if self.trial and VIA not in dict(request.headers.raw):
+            self.trial.copy(self, request, body)
         targets = [t for t in (self.primary, self.fallback) if t]
         for i, base in enumerate(targets):
             last = i == len(targets) - 1
@@ -73,6 +117,7 @@ class Relay:
                     continue
             elif base == self.primary:
                 self.failures = 0
+                self.good += up.status_code < 400
             if i:
                 self.stats["rescued" if up.status_code < 500 else "failed"] += 1
             elif up.status_code >= 500:

@@ -1,0 +1,12 @@
+start = "/synthenv/bin/python neurons/miner.py --netuid 2 --subtensor.network ws://172.30.0.5:9944 --wallet.name miner --wallet.hotkey default --wallet.path /wallets --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port} --blacklist.validator_min_stake 65000 --logging.logging_dir /tmp/l{port} --logging.info"
+cwd = "/synth"
+listen_port = 8091
+public_ip = "PUBLIC_IP"
+netuid = 2
+network = "ws://172.30.0.5:9944"
+wallet = "miner"
+hotkey = "default"
+wallet_path = "/wallets"
+watch_seconds = 15
+quiet_seconds = 20
+state_dir = "/state"

@@ -14,7 +14,7 @@ from starlette.routing import Route
 from . import chain
 from .config import Config, signer
 from .miner import Miner
-from .relay import Relay
+from .relay import Relay, Trial
 
 ADMIN = "/_handover/"
 
@@ -75,7 +75,9 @@ class Daemon:
             self.note("starting the new miner beside the old one")
             await new.start()
             await new.ready()
+            await self.run_trial(new)
         except Exception as e:
+            self.end_trial()
             await new.stop()
             self.spare = None
             self.note(f"kept the old miner: {e}")
@@ -84,7 +86,14 @@ class Daemon:
         self.relay.point(new.url, old.url, revert=True)
         self.note(f"switched; old miner stays as a safety net for {self.cfg.watch_seconds:.0f} s")
         end = time.time() + self.cfg.watch_seconds
-        while time.time() < end and new.alive and not self.reverted.is_set():
+        waiting = False
+        while new.alive and not self.reverted.is_set():
+            if time.time() > end:
+                if self.relay.good >= self.cfg.min_good:
+                    break
+                if not waiting:
+                    waiting = True
+                    self.note(f"keeping the old miner until the new one has answered {self.cfg.min_good} real requests")
             await asyncio.sleep(0.2)
         if self.reverted.is_set() or not new.alive:
             why = "failed on real requests" if self.reverted.is_set() else "stopped running"
@@ -100,6 +109,60 @@ class Daemon:
         await old.stop()
         self.note("update finished; old miner stopped")
 
+    async def run_trial(self, new):
+        """The old miner keeps answering while the new one works on copies of the same requests."""
+        want = self.cfg.trial_requests
+        if not want:
+            return
+        t = self.relay.trial = Trial(new.url, self.cfg.trial_timeout)
+        self.note(f"trial: the new miner gets copies of real requests until it has answered {want}")
+        while t.good < want:
+            if t.bad_in_a_row >= self.cfg.max_failures:
+                raise RuntimeError(f"the new one failed {t.bad} trial requests; no validator saw it")
+            if not new.alive:
+                raise RuntimeError(f"the new one stopped during its trial: {new.last_line()}")
+            await asyncio.sleep(0.2)
+        self.end_trial()
+
+    def end_trial(self):
+        if self.relay.trial:
+            self.relay.trial.close()
+            self.relay.trial = None
+
+    async def remote_trial(self, old_url):
+        """Asks the old server to send us copies of its requests before we change the address."""
+        c, last = self.cfg, None
+        if not c.trial_requests:
+            return
+        here = f"http://{c.public_ip}:{c.listen_port}"
+        while True:
+            try:
+                await call(self.key, old_url, "trial", {"url": here})
+                break
+            except RuntimeError as e:
+                if not str(e).startswith("409"):
+                    self.note("the old server does not run handover, so there is no trial before the move")
+                    return
+                self.note("the old server is busy with an update; waiting for it")
+                await asyncio.sleep(3)
+            except httpx.HTTPError as e:
+                self.note(f"could not reach the old server for a trial: {type(e).__name__}")
+                return
+        self.note(f"trial: the old server sends copies of real requests here until {c.trial_requests} are answered")
+        while not self.stopping.is_set():
+            await asyncio.sleep(1)
+            try:
+                t = (await call(self.key, old_url, "status"))["trial"]
+            except (httpx.HTTPError, RuntimeError):
+                continue
+            if t and t["good"] >= c.trial_requests:
+                await call(self.key, old_url, "trial", {"url": ""})
+                return
+            text = "the new miner is failing its trial; the address has not been changed"
+            if t and t["bad_in_a_row"] >= c.max_failures and last != text:
+                last = text
+                self.note(text)
+
     async def drain(self, url):
         end = time.time() + self.cfg.drain_seconds
         while self.relay.inflight[url] > 0 and time.time() < end:
@@ -109,6 +172,7 @@ class Daemon:
     async def take_over(self, old):
         c = self.cfg
         old_url = self.resolve(old.ip, old.port)
+        await self.remote_trial(old_url)
         self.relay.point(self.current.url, old_url)
         while not self.stopping.is_set():
             try:
@@ -128,13 +192,13 @@ class Daemon:
                 late = [k for k in before if k not in self.relay.seen]
                 quiet = min(s["seen"].values(), default=1e9)
                 failing = time.time() - self.relay.last_failure < c.quiet_seconds
-                if not late and not failing and quiet > c.quiet_seconds and time.time() - moved_at > c.quiet_seconds:
-                    break
                 text = f"{len(before) - len(late)} of {len(before)} validators have moved"
                 if failing:
                     text = "the new miner is failing requests; the old server is covering for it, keep it running"
                 if text != self.phase:
                     self.note(text)
+                if not late and not failing and quiet > c.quiet_seconds and time.time() - moved_at > c.quiet_seconds:
+                    break
             except (httpx.HTTPError, RuntimeError):
                 if not told:
                     self.note("the old server does not run handover, so I cannot see who still calls it; stop it yourself")
@@ -169,7 +233,8 @@ class Daemon:
         return {"phase": self.phase, "busy": self.busy, "miner_port": self.current and self.current.port,
                 "start": self.current and self.current.start_cmd, "stats": dict(self.relay.stats),
                 "seen": {k: round(now - t, 1) for k, t in self.relay.seen.items()},
-                "history": self.history[-12:]}
+                "history": self.history[-12:],
+                "trial": (t := self.relay.trial) and {"good": t.good, "bad": t.bad, "bad_in_a_row": t.bad_in_a_row}}
 
     async def admin(self, request):
         body = await request.body()
@@ -183,6 +248,13 @@ class Daemon:
         action, data = request.path_params["action"], json.loads(body or b"{}")
         if action == "status":
             return JSONResponse(self.status())
+        if action == "trial":
+            if self.busy:
+                return JSONResponse({"error": "a handover is already running"}, 409)
+            self.end_trial()
+            if data.get("url"):
+                self.relay.trial = Trial(self.resolve(*data["url"].removeprefix("http://").rsplit(":", 1)), self.cfg.trial_timeout)
+            return JSONResponse({"ok": True})
         if action == "stop":
             self.stopping.set()
             return JSONResponse({"ok": True})

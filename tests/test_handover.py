@@ -1,0 +1,212 @@
+import asyncio
+import collections
+import contextlib
+import socket
+import sys
+from pathlib import Path
+
+import bittensor as bt
+import httpx
+import pytest
+
+from handover import daemon as d
+from handover.chain import Published
+from handover.config import Config, load, signer
+
+FAKE = Path(__file__).with_name("fake_miner.py")
+
+
+def free(n):
+    s = [socket.socket() for _ in range(n)]
+    for x in s:
+        x.bind(("127.0.0.1", 0))
+    p = [x.getsockname()[1] for x in s]
+    for x in s:
+        x.close()
+    return p
+
+
+def cmd(tag, mode="ok"):
+    return f"{sys.executable} {FAKE} {{port}} {tag} {mode}"
+
+
+def cfg(tmp, tag="v1", mode="ok", **k):
+    a, b, c = free(3)
+    return Config(start=cmd(tag, mode), listen_port=a, miner_ports=[b, c], listen_host="127.0.0.1", hotkey_uri="//Test",
+                  state_dir=str(tmp), **{"watch_seconds": 1.5, "quiet_seconds": 1, "ready_timeout": 15, **k})
+
+
+@contextlib.asynccontextmanager
+async def running(c, **k):
+    x = d.Daemon(c, **k)
+    t = asyncio.create_task(x.run())
+    while not x.phase.startswith("miner is running") and not x.busy:
+        if t.done():
+            t.result()
+        await asyncio.sleep(0.05)
+    try:
+        yield x
+    finally:
+        x.stopping.set()
+        await asyncio.wait_for(t, 30)
+
+
+async def traffic(ports, seconds, out, who="5Validator"):
+    """Steady requests; `ports` is a function so a validator can change where it calls."""
+    async with httpx.AsyncClient(timeout=3) as cl:
+        async def one():
+            try:
+                r = await cl.post(f"http://127.0.0.1:{ports()}/Ask", content=b"q", headers={"bt_header_dendrite_hotkey": who})
+                out.append(r.json().get("tag") or r.status_code)
+            except Exception as e:
+                out.append(type(e).__name__)
+        jobs, end = [], asyncio.get_running_loop().time() + seconds
+        while asyncio.get_running_loop().time() < end:
+            jobs.append(asyncio.create_task(one()))
+            await asyncio.sleep(0.02)
+        await asyncio.gather(*jobs)
+
+
+async def idle(x):
+    while x.busy:
+        await asyncio.sleep(0.05)
+
+
+def go(coro):
+    asyncio.run(asyncio.wait_for(coro, 50))
+
+
+def test_update_misses_nothing(tmp_path):
+    async def t():
+        c, out = cfg(tmp_path), []
+        async with running(c) as x:
+            job = asyncio.create_task(traffic(lambda: c.listen_port, 6, out))
+            await asyncio.sleep(0.5)
+            await d.call(x.key, f"http://127.0.0.1:{c.listen_port}", "update", {"start": cmd("v2")})
+            await job
+            await idle(x)
+            assert set(out) == {"v1", "v2"} and out[-1] == "v2", collections.Counter(out)
+            assert x.saved_start() == cmd("v2")
+    go(t())
+
+
+@pytest.mark.parametrize("mode", ["bad", "crash"])
+def test_broken_update_goes_back(tmp_path, mode):
+    async def t():
+        c, out = cfg(tmp_path), []
+        async with running(c) as x:
+            job = asyncio.create_task(traffic(lambda: c.listen_port, 5, out))
+            await d.call(x.key, f"http://127.0.0.1:{c.listen_port}", "update", {"start": cmd("v2", mode)})
+            await job
+            await idle(x)
+            assert set(out) == {"v1"}, collections.Counter(out)
+            assert "old miner" in x.phase and x.saved_start() == cmd("v1")
+    go(t())
+
+
+def test_failed_check_never_switches(tmp_path):
+    async def t():
+        c = cfg(tmp_path, check="false")
+        c.check = ""
+        async with running(c) as x:
+            c.check = "false"
+            await x.update(cmd("v2"))
+            assert x.phase.startswith("kept the old miner: check failed") and x.current.start_cmd == cmd("v1")
+    go(t())
+
+
+def test_signed_request_arrives_unchanged(tmp_path):
+    async def t():
+        c = cfg(tmp_path)
+        async with running(c) as x:
+            path, body = "/a%20b?q=1%2F2", b'{"b": 1,  "a": 2}'
+            h = bt.http_auth.sign(x.key, method="POST", path=path, body=body, receiver_ss58=x.key.ss58_address)
+            async with httpx.AsyncClient() as cl:
+                r = (await cl.post(f"http://127.0.0.1:{c.listen_port}{path}", content=body, headers=h)).json()
+            assert (r["target"], r["body"], r["sig"]) == (path, body.decode(), h["X-Bittensor-Signature"])
+            assert list(x.relay.seen) == [x.key.ss58_address]
+    go(t())
+
+
+def test_long_answer_survives_the_switch(tmp_path):
+    async def t():
+        c = cfg(tmp_path, mode="stream", watch_seconds=0.3)
+        async with running(c) as x, httpx.AsyncClient(timeout=10) as cl:
+            job = asyncio.create_task(cl.get(f"http://127.0.0.1:{c.listen_port}/long"))
+            await asyncio.sleep(0.2)
+            await x.update(cmd("v2"))
+            assert (await job).text == "".join(f"v1{i};" for i in range(20))
+    go(t())
+
+
+def test_commands_need_the_hotkey(tmp_path):
+    async def t():
+        c = cfg(tmp_path)
+        async with running(c) as x:
+            base = f"http://127.0.0.1:{c.listen_port}"
+            async with httpx.AsyncClient() as cl:
+                assert (await cl.post(base + "/_handover/stop", content=b"{}")).status_code == 401
+                other = signer(Config(start="", listen_port=1, hotkey_uri="//Other"))
+                h = bt.http_auth.sign(other, method="POST", path="/_handover/stop", body=b"{}", receiver_ss58=x.key.ss58_address)
+                assert (await cl.post(base + "/_handover/stop", content=b"{}", headers=h)).status_code == 403
+            assert not x.stopping.is_set()
+    go(t())
+
+
+class FakeChain:
+    """Holds one published address and refuses early changes, like the real chain."""
+    def __init__(self, ip, port, wait):
+        self.p, self.waited, self.want = Published(ip, port, 100, 50, 150 - wait), 0, None
+
+    async def __aenter__(self): return self
+    async def __aexit__(self, *a): pass
+
+    async def wait_for_block(self, n):
+        self.waited, self.p.now = n - self.p.now, n
+
+
+@pytest.mark.parametrize("mode", ["ok", "bad"])
+def test_takeover(tmp_path, monkeypatch, mode):
+    async def t():
+        old_cfg, out = cfg(tmp_path / "old"), []
+        new_cfg = cfg(tmp_path / "new", "v2", mode, public_ip="127.0.0.2")
+        fc = FakeChain("127.0.0.1", old_cfg.listen_port, wait=20)
+
+        async def published(client, *a): return fc.p
+
+        async def publish(client, netuid, ip, port, key):
+            assert not fc.p.blocks_to_wait
+            fc.p = Published(ip, port, fc.p.now, 50, fc.p.now)
+            return True, ""
+        monkeypatch.setattr(d.chain, "published", published)
+        monkeypatch.setattr(d.chain, "publish", publish)
+        monkeypatch.setattr(d.bt, "Subtensor", lambda *a, **k: fc)
+        where = {"port": old_cfg.listen_port}
+        async with running(old_cfg) as old:
+            job = asyncio.create_task(traffic(lambda: where["port"], 7, out))
+            await asyncio.sleep(0.5)
+            async with running(new_cfg, takeover=True) as new:
+                while fc.p.port != new_cfg.listen_port:
+                    await asyncio.sleep(0.05)
+                await asyncio.sleep(1.5)
+                assert new.busy, "must not finish while the validator still calls the old server"
+                where["port"] = new_cfg.listen_port      # the validator re-reads the chain
+                await job
+                if mode == "ok":
+                    await idle(new)
+                    assert new.phase.startswith("move finished")
+                else:
+                    assert new.busy and "keep it running" in new.phase
+                assert fc.waited == 20
+                assert set(out) == ({"v1", "v2"} if mode == "ok" else {"v1"}), collections.Counter(out)
+    go(t())
+
+
+def test_config_mistakes(tmp_path):
+    f = tmp_path / "handover.toml"
+    for text, word in [('listen_port = 1', "start"), ('start = "x"\nlisten_port = 1', "{port}"),
+                       ('start = "x {port}"\nlisten_port = 1\ntypo = 2', "typo"),
+                       ('start = "x {port}"\nlisten_port = 9101', "miner_ports")]:
+        f.write_text(text)
+        with pytest.raises(SystemExit, match=word.replace("{", r"\{")):
+            load(f)

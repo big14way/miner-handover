@@ -1,0 +1,57 @@
+"""Reads handover.toml."""
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class Config:
+    start: str                          # command that starts the miner; {port} {public_ip} {public_port} are filled in
+    listen_port: int                    # the port validators call
+    netuid: int = 0
+    network: str = "finney"
+    wallet: str = "default"
+    hotkey: str = "default"
+    wallet_path: str = "~/.bittensor/wallets"
+    hotkey_uri: str = ""                # dev keys on a local chain only
+    listen_host: str = "0.0.0.0"
+    public_ip: str = ""
+    miner_host: str = "127.0.0.1"
+    miner_ports: list[int] = field(default_factory=lambda: [9101, 9102])
+    cwd: str = "."
+    state_dir: str = ".handover"
+    check: str = ""                     # optional command; exit code 0 means the new miner is good
+    ready_timeout: float = 600          # large models load slowly
+    watch_seconds: float = 120          # how long the old miner stays as a safety net after a switch
+    max_failures: int = 3               # failures in a row before going back
+    first_byte_timeout: float = 0       # 0 = never resend a slow request
+    drain_seconds: float = 60
+    quiet_seconds: float = 60           # after a move, old server must be idle this long
+
+
+def load(path) -> Config:
+    path = Path(path).resolve()
+    raw = tomllib.loads(path.read_text())
+    known = Config.__dataclass_fields__
+    unknown = set(raw) - set(known)
+    if unknown:
+        raise SystemExit(f"{path.name}: unknown setting {', '.join(sorted(unknown))}")
+    missing = [k for k in ("start", "listen_port") if k not in raw]
+    if missing:
+        raise SystemExit(f"{path.name}: missing {', '.join(missing)}")
+    c = Config(**raw)
+    c.cwd = str((path.parent / c.cwd).resolve())
+    c.state_dir = str((path.parent / c.state_dir).resolve())
+    if len(set(c.miner_ports)) != 2 or c.listen_port in c.miner_ports:
+        raise SystemExit("miner_ports needs two different ports, neither of them listen_port")
+    if "{port}" not in c.start:
+        raise SystemExit("start must contain {port}, so two copies can run side by side")
+    return c
+
+
+def signer(c: Config):
+    import bittensor as bt
+    if c.hotkey_uri:
+        from bittensor.keyfiles import Keypair
+        return Keypair.create_from_uri(c.hotkey_uri)
+    return bt.Wallet(name=c.wallet, hotkey=c.hotkey, path=str(Path(c.wallet_path).expanduser())).hotkey

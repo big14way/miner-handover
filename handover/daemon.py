@@ -1,0 +1,260 @@
+"""`handover run`: keeps the miner running behind the relay and carries out updates and moves."""
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import bittensor as bt
+import httpx
+import uvicorn
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from . import chain
+from .config import Config, signer
+from .miner import Miner
+from .relay import Relay
+
+ADMIN = "/_handover/"
+
+
+def sign(key, path, body):
+    return bt.http_auth.sign(key, method="POST", path=path, body=body, receiver_ss58=key.ss58_address)
+
+
+async def call(key, base, action, data=None, timeout=15):
+    """Sends a command to a running handover, signed with the miner's own hotkey."""
+    body, path = json.dumps(data or {}).encode(), ADMIN + action
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as c:
+        r = await c.post(base + path, content=body, headers=sign(key, path, body))
+    if r.status_code != 200:
+        raise RuntimeError(f"{r.status_code}: {r.text[:200]}")
+    return r.json()
+
+
+class Daemon:
+    def __init__(self, cfg: Config, takeover=False, stop_old=False, resolve=None):
+        self.cfg, self.takeover, self.stop_old = cfg, takeover, stop_old
+        self.resolve = resolve or (lambda ip, port: f"http://{ip}:{port}")
+        self.key = signer(cfg)
+        self.relay = Relay(cfg.first_byte_timeout, cfg.max_failures)
+        self.relay.on_revert = lambda: self.reverted.set()
+        self.reverted = asyncio.Event()
+        self.current = None
+        self.spare = None
+        self.busy = False
+        self.phase = "starting"
+        self.history = []
+        self.stopping = asyncio.Event()
+        self.state_file = Path(cfg.state_dir) / "state.json"
+
+    def note(self, text):
+        self.phase = text
+        self.history = (self.history + [(time.time(), text)])[-50:]
+        print(time.strftime("%H:%M:%S"), text, flush=True)
+
+    def saved_start(self):
+        try:
+            return json.loads(self.state_file.read_text())["start"]
+        except (OSError, ValueError, KeyError):
+            return self.cfg.start
+
+    def save(self):
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"start": self.current.start_cmd}))
+        tmp.replace(self.state_file)
+
+    # ---- same server, new code
+    async def update(self, start):
+        port = next(p for p in self.cfg.miner_ports if p != self.current.port)
+        new = self.spare = Miner(self.cfg, start, port, self.current.address)
+        old = self.current
+        try:
+            self.note("starting the new miner beside the old one")
+            await new.start()
+            await new.ready()
+        except Exception as e:
+            await new.stop()
+            self.spare = None
+            self.note(f"kept the old miner: {e}")
+            return
+        self.reverted.clear()
+        self.relay.point(new.url, old.url, revert=True)
+        self.note(f"switched; old miner stays as a safety net for {self.cfg.watch_seconds:.0f} s")
+        end = time.time() + self.cfg.watch_seconds
+        while time.time() < end and new.alive and not self.reverted.is_set():
+            await asyncio.sleep(0.2)
+        if self.reverted.is_set() or not new.alive:
+            why = "failed on real requests" if self.reverted.is_set() else "stopped running"
+            self.relay.point(old.url)
+            await new.stop()
+            self.spare = None
+            self.note(f"went back to the old miner: the new one {why}")
+            return
+        self.current, self.spare = new, None
+        self.relay.point(new.url)
+        self.save()
+        await self.drain(old.url)
+        await old.stop()
+        self.note("update finished; old miner stopped")
+
+    async def drain(self, url):
+        end = time.time() + self.cfg.drain_seconds
+        while self.relay.inflight[url] > 0 and time.time() < end:
+            await asyncio.sleep(0.1)
+
+    # ---- new server
+    async def take_over(self, old):
+        c, me = self.cfg, self.key.ss58_address
+        old_url = self.resolve(old.ip, old.port)
+        self.relay.point(self.current.url, old_url)
+        async with bt.Subtensor(c.network) as client:
+            while True:
+                p = await chain.published(client, c.netuid, me)
+                if (p.ip, p.port) == (c.public_ip, c.listen_port):
+                    break
+                if p.blocks_to_wait:
+                    self.note(f"chain allows the next address change in {p.blocks_to_wait} blocks; waiting")
+                    await client.wait_for_block(p.now + p.blocks_to_wait)
+                ok, err = await chain.publish(client, c.netuid, c.public_ip, c.listen_port, self.key)
+                if ok:
+                    break
+                self.note(f"address not changed yet: {err}")
+                await asyncio.sleep(3)
+        self.current.address = (c.public_ip, c.listen_port)
+        moved_at = time.time()
+        self.note("address published; the old server still answers anyone who has not moved")
+        told = False
+        while not self.stopping.is_set():
+            try:
+                s = await call(self.key, old_url, "status")
+                before = {k for k, ago in s["seen"].items() if ago < 86400}
+                late = [k for k in before if k not in self.relay.seen]
+                quiet = min(s["seen"].values(), default=1e9)
+                failing = time.time() - self.relay.last_failure < c.quiet_seconds
+                if not late and not failing and quiet > c.quiet_seconds and time.time() - moved_at > c.quiet_seconds:
+                    break
+                text = f"{len(before) - len(late)} of {len(before)} validators have moved"
+                if failing:
+                    text = "the new miner is failing requests; the old server is covering for it, keep it running"
+                if text != self.phase:
+                    self.note(text)
+            except (httpx.HTTPError, RuntimeError):
+                if not told:
+                    self.note("the old server does not run handover, so I cannot see who still calls it; stop it yourself")
+                    told = True
+            await asyncio.sleep(1)
+        else:
+            return
+        self.relay.point(self.current.url)
+        if self.stop_old:
+            await call(self.key, old_url, "stop")
+            self.note("move finished; old server told to stop")
+        else:
+            self.note("move finished; the old server can be stopped")
+
+    # ---- commands
+    def status(self):
+        now = time.time()
+        return {"phase": self.phase, "busy": self.busy, "miner_port": self.current and self.current.port,
+                "start": self.current and self.current.start_cmd, "stats": dict(self.relay.stats),
+                "seen": {k: round(now - t, 1) for k, t in self.relay.seen.items()},
+                "history": self.history[-12:]}
+
+    async def admin(self, request):
+        body = await request.body()
+        try:
+            who = bt.http_auth.verify(request.headers, body, method="POST", path=request.url.path,
+                                      self_hotkey_ss58=self.key.ss58_address, expected_crypto_type=bt.CRYPTO_SR25519)
+        except bt.http_auth.AuthError as e:
+            return JSONResponse({"error": str(e)}, 401)
+        if who.hotkey_ss58 != self.key.ss58_address:
+            return JSONResponse({"error": "only this miner's hotkey can do that"}, 403)
+        action, data = request.path_params["action"], json.loads(body or b"{}")
+        if action == "status":
+            return JSONResponse(self.status())
+        if action == "stop":
+            self.stopping.set()
+            return JSONResponse({"ok": True})
+        if action == "update":
+            # Runs a command on this machine, so it is accepted from this machine only.
+            if request.client.host not in ("127.0.0.1", "::1"):
+                return JSONResponse({"error": "updates are accepted from this server only"}, 403)
+            if self.busy:
+                return JSONResponse({"error": "a handover is already running"}, 409)
+            start = data.get("start") or self.cfg.start
+            if "{port}" not in start:
+                return JSONResponse({"error": "start must contain {port}"}, 400)
+            self.job(self.update(start))
+            return JSONResponse({"ok": True})
+        return JSONResponse({"error": "unknown command"}, 404)
+
+    def job(self, coro):
+        async def run():
+            try:
+                await coro
+            except Exception as e:
+                self.note(f"handover stopped with an error: {type(e).__name__}: {e}")
+            finally:
+                self.busy = False
+        self.busy = True
+        self.task = asyncio.create_task(run())
+
+    async def keep_alive(self):
+        wait = 1
+        while not self.stopping.is_set():
+            await asyncio.sleep(1)
+            if self.current.alive:
+                wait = max(1, wait * 0.98)
+            elif not self.busy or self.takeover:
+                self.note(f"miner stopped with code {self.current.proc.returncode}; starting it again")
+                await asyncio.sleep(wait)
+                wait = min(60, wait * 2)
+                await self.current.start()
+
+    async def run(self):
+        c, old = self.cfg, None
+        address = (c.public_ip or "127.0.0.1", c.listen_port)
+        if self.takeover:
+            if not c.public_ip:
+                raise SystemExit("set public_ip to this server's address first")
+            async with bt.Subtensor(c.network) as client:
+                old = await chain.published(client, c.netuid, self.key.ss58_address)
+            if not old.port:
+                raise SystemExit("this hotkey has no published address, so there is nothing to take over")
+            if (old.ip, old.port) != address:
+                address = (old.ip, old.port)    # miners publish on start: give the live address until we are ready
+            else:
+                old = None
+        self.current = Miner(c, self.saved_start(), c.miner_ports[0], address)
+        await self.current.start()
+        try:
+            await self.current.ready()
+            self.relay.point(self.current.url)
+            app = Starlette(routes=[
+                Route(ADMIN + "{action}", self.admin, methods=["POST"]),
+                Route("/{path:path}", self.relay.handle, methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])])
+            server = uvicorn.Server(uvicorn.Config(app, c.listen_host, c.listen_port, log_level="warning",
+                                                   server_header=False, date_header=False))
+            web = asyncio.create_task(server.serve())
+            while not server.started:
+                if web.done():
+                    raise RuntimeError(f"could not open port {c.listen_port}")
+                await asyncio.sleep(0.05)
+            self.note(f"miner is running behind port {c.listen_port}")
+            self.save()
+            if old:
+                self.job(self.take_over(old))
+            alive = asyncio.create_task(self.keep_alive())
+            stop = asyncio.create_task(self.stopping.wait())
+            await asyncio.wait([web, stop], return_when=asyncio.FIRST_COMPLETED)
+            self.stopping.set()
+            alive.cancel()
+            server.should_exit = True
+            await web
+        finally:
+            for m in (self.spare, self.current):
+                if m:
+                    await m.stop()

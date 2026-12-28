@@ -34,7 +34,12 @@ class Config:
 
 def load(path) -> Config:
     path = Path(path).resolve()
-    raw = tomllib.loads(path.read_text())
+    try:
+        raw = tomllib.loads(path.read_text())
+    except FileNotFoundError:
+        raise SystemExit(f"handover: {path} not found. Write one (see the README) or pass -c FILE.")
+    except tomllib.TOMLDecodeError as e:
+        raise SystemExit(f"handover: {path.name} is not valid TOML: {e}")
     known = Config.__dataclass_fields__
     unknown = set(raw) - set(known)
     if unknown:
@@ -42,8 +47,14 @@ def load(path) -> Config:
     missing = [k for k in ("start", "listen_port") if k not in raw]
     if missing:
         raise SystemExit(f"{path.name}: missing {', '.join(missing)}")
+    for k, v in raw.items():
+        want = {int: (int,), float: (int, float), str: (str,), bool: (bool,)}.get(known[k].type, (list,))
+        if not isinstance(v, want) or isinstance(v, bool) and bool not in want:
+            raise SystemExit(f"{path.name}: {k} should be {'a list of numbers' if want == (list,) else {int: 'a whole number', float: 'a number', str: 'text in quotes'}[known[k].type]}, not {v!r}")
     c = Config(**raw)
     c.cwd = str((path.parent / c.cwd).resolve())
+    if not Path(c.cwd).is_dir():
+        raise SystemExit(f"{path.name}: cwd points to a folder that does not exist: {c.cwd}")
     c.state_dir = str((path.parent / c.state_dir).resolve())
     if len(set(c.miner_ports)) != 2 or c.listen_port in c.miner_ports:
         raise SystemExit("miner_ports needs two different ports, neither of them listen_port")

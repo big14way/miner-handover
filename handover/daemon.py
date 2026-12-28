@@ -1,6 +1,9 @@
 """`handover run`: keeps the miner running behind the relay and carries out updates and moves."""
 import asyncio
+import contextlib
+import fcntl
 import json
+import signal
 import time
 from pathlib import Path
 
@@ -33,6 +36,13 @@ async def call(key, base, action, data=None, timeout=15):
     return r.json()
 
 
+class Server(uvicorn.Server):
+    """uvicorn repeats a stop signal once it has closed, which would end us before the miner is stopped. We handle signals."""
+    @contextlib.contextmanager
+    def capture_signals(self):
+        yield
+
+
 class Daemon:
     def __init__(self, cfg: Config, takeover=False, stop_old=False, resolve=None):
         self.cfg, self.takeover, self.stop_old = cfg, takeover, stop_old
@@ -46,6 +56,7 @@ class Daemon:
         self.busy = False
         self.phase = "starting"
         self.history = []
+        self.config_start = cfg.start   # `start` in the config when the live version was chosen
         self.stopping = asyncio.Event()
         self.state_file = Path(cfg.state_dir) / "state.json"
 
@@ -55,19 +66,23 @@ class Daemon:
         print(time.strftime("%H:%M:%S"), text, flush=True)
 
     def saved_start(self):
+        """The command that was live last time, unless `start` in the config was edited since."""
         try:
-            return json.loads(self.state_file.read_text())["start"]
+            saved = json.loads(self.state_file.read_text())
+            if saved.get("config_start", self.cfg.start) == self.cfg.start:
+                return saved["start"]
         except (OSError, ValueError, KeyError):
-            return self.cfg.start
+            pass
+        return self.cfg.start
 
     def save(self):
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"start": self.current.start_cmd}))
+        tmp.write_text(json.dumps({"start": self.current.start_cmd, "config_start": self.config_start}))
         tmp.replace(self.state_file)
 
     # ---- same server, new code
-    async def update(self, start):
+    async def update(self, start, config_start=None):
         port = next(p for p in self.cfg.miner_ports if p != self.current.port)
         new = self.spare = Miner(self.cfg, start, port, self.current.address)
         old = self.current
@@ -104,6 +119,7 @@ class Daemon:
             return
         self.current, self.spare = new, None
         self.relay.point(new.url)
+        self.config_start = config_start or self.config_start
         self.save()
         await self.drain(old.url)
         await old.stop()
@@ -264,11 +280,12 @@ class Daemon:
                 return JSONResponse({"error": "updates are accepted from this server only"}, 403)
             if self.busy:
                 return JSONResponse({"error": "a handover is already running"}, 409)
-            start = data.get("start") or self.cfg.start
+            in_file = data.get("config_start") or self.config_start
+            start = data.get("start") or (in_file if in_file != self.config_start else self.current.start_cmd)
             if "{port}" not in start:
                 return JSONResponse({"error": "start must contain {port}"}, 400)
-            self.job(self.update(start))
-            return JSONResponse({"ok": True})
+            self.job(self.update(start, in_file))
+            return JSONResponse({"ok": True, "start": start})
         return JSONResponse({"error": "unknown command"}, 404)
 
     def job(self, coro):
@@ -282,19 +299,47 @@ class Daemon:
         self.busy = True
         self.task = asyncio.create_task(run())
 
+    async def pause(self, seconds):
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self.stopping.wait(), seconds)
+
     async def keep_alive(self):
         wait = 1
         while not self.stopping.is_set():
-            await asyncio.sleep(1)
-            if self.current.alive:
+            await self.pause(1)
+            m = self.current
+            if m.alive:
                 wait = max(1, wait * 0.98)
-            elif not self.busy or self.takeover:
-                self.note(f"miner stopped with code {self.current.proc.returncode}; starting it again")
-                await asyncio.sleep(wait)
-                wait = min(60, wait * 2)
-                await self.current.start()
+                continue
+            if self.stopping.is_set() or m.retired:
+                continue
+            self.note(f"miner stopped with code {m.proc.returncode}; starting it again")
+            await self.pause(wait)
+            wait = min(60, wait * 2)
+            if not self.stopping.is_set():
+                try:
+                    await m.start()
+                except Exception as e:
+                    self.note(f"could not start the miner: {e}")
+
+    async def first_start(self):
+        for port in self.cfg.miner_ports:
+            if await Miner(self.cfg, "", port, ("", 0)).clear_leftover():
+                self.note(f"stopped a miner left over from an earlier run on port {port}")
+        await self.current.start()
+        await self.current.ready()
 
     async def run(self):
+        folder = Path(self.cfg.state_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "lock", "w") as lock:        # released by the system even after kill -9
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise RuntimeError(f"another handover is already running with {folder}")
+            await self._run()
+
+    async def _run(self):
         c, old = self.cfg, None
         address = (c.public_ip or "127.0.0.1", c.listen_port)
         if self.takeover:
@@ -309,14 +354,26 @@ class Daemon:
             else:
                 old = None
         self.current = Miner(c, self.saved_start(), c.miner_ports[0], address)
-        await self.current.start()
+        if self.current.start_cmd != c.start:
+            self.note("using the start command of the last finished update; edit `start` in the config to change it")
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with contextlib.suppress(ValueError, RuntimeError):     # not possible outside the main thread
+                loop.add_signal_handler(sig, self.stopping.set)
+        stop = asyncio.create_task(self.stopping.wait())
         try:
-            await self.current.ready()
+            first = asyncio.create_task(self.first_start())
+            await asyncio.wait([first, stop], return_when=asyncio.FIRST_COMPLETED)
+            if not first.done():
+                first.cancel()
+                await asyncio.wait([first])
+                return
+            first.result()
             self.relay.point(self.current.url)
             app = Starlette(routes=[
                 Route(ADMIN + "{action}", self.admin, methods=["POST"]),
                 Route("/{path:path}", self.relay.handle, methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])])
-            server = uvicorn.Server(uvicorn.Config(app, c.listen_host, c.listen_port, log_level="warning",
+            server = Server(uvicorn.Config(app, c.listen_host, c.listen_port, log_level="warning",
                                                    server_header=False, date_header=False))
             web = asyncio.create_task(server.serve())
             while not server.started:
@@ -328,12 +385,11 @@ class Daemon:
             if old:
                 self.job(self.take_over(old))
             alive = asyncio.create_task(self.keep_alive())
-            stop = asyncio.create_task(self.stopping.wait())
             await asyncio.wait([web, stop], return_when=asyncio.FIRST_COMPLETED)
             self.stopping.set()
-            alive.cancel()
             server.should_exit = True
             await web
+            await alive
         finally:
             for m in (self.spare, self.current):
                 if m:

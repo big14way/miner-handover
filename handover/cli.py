@@ -3,6 +3,8 @@ import asyncio
 import json
 import sys
 
+import httpx
+
 from .config import load, signer
 
 
@@ -28,6 +30,8 @@ async def command(cfg, action, data=None, follow=False):
     r = await call(key, base, action, data)
     if action == "status":
         print(json.dumps(r, indent=2))
+    if action == "update":
+        print("start command:", r["start"], flush=True)
     shown = 0
     while follow:
         await asyncio.sleep(0.5)
@@ -57,10 +61,9 @@ def main():
     if o.cmd == "demo":
         from .demo import demo
         return asyncio.run(demo())
-    try:
-        cfg = load(o.config)
-    except FileNotFoundError:
-        print(f"handover: {o.config} not found. Write one (see the README) or pass -c FILE.", file=sys.stderr)
+    cfg = load(o.config)
+    if o.cmd in ("check", "takeover") and not cfg.netuid:
+        print(f"handover: set netuid in {o.config} first", file=sys.stderr)
         return 1
     try:
         if o.cmd in ("run", "takeover"):
@@ -72,9 +75,12 @@ def main():
             return 0
         if o.cmd == "check":
             return asyncio.run(check(cfg))
-        return asyncio.run(command(cfg, o.cmd, {"start": o.start} if o.cmd == "update" else None, o.cmd == "update"))
+        return asyncio.run(command(cfg, o.cmd, {"start": o.start, "config_start": cfg.start} if o.cmd == "update" else None, o.cmd == "update"))
     except KeyboardInterrupt:
         return 0
+    except httpx.ConnectError:
+        print(f"handover: nothing is running on port {cfg.listen_port}. Start it with `handover run`.", file=sys.stderr)
+        return 1
     except Exception as e:
         print(f"handover: {type(e).__name__}: {e}", file=sys.stderr)
         return 1

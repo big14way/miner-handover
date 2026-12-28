@@ -1,8 +1,14 @@
 import asyncio
 import collections
 import contextlib
+import json
+import os
+import signal
 import socket
+import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import bittensor as bt
@@ -246,3 +252,146 @@ def test_demo(capsys):
     from handover.demo import demo
     assert asyncio.run(asyncio.wait_for(demo(), 90)) == 0
     assert "no validator saw the broken version" in capsys.readouterr().out
+
+
+# ---- the real command, as its own process
+class Cli:
+    def __init__(self, tmp, **k):
+        self.tmp, (self.port, self.a, self.b) = tmp, free(3)
+        self.write(cmd("v1"), **k)
+
+    def write(self, start, **k):
+        opts = {"listen_port": self.port, "miner_ports": [self.a, self.b], "listen_host": "127.0.0.1", "hotkey_uri": "//Test",
+                "watch_seconds": 1, **k}
+        (self.tmp / "handover.toml").write_text("\n".join(f"{n} = {json.dumps(v)}" for n, v in {"start": start, **opts}.items()))
+
+    def spawn(self):
+        self.log = open(self.tmp / "out.txt", "a+")
+        p = subprocess.Popen([sys.executable, "-m", "handover.cli", "run"], cwd=self.tmp, stdout=self.log, stderr=self.log,
+                             env={**os.environ, "PYTHONPATH": str(FAKE.parent.parent)})
+        for _ in range(200):
+            if self.ask() or p.poll() is not None:
+                break
+            time.sleep(0.1)
+        return p
+
+    def ask(self, port=None):
+        try:
+            return httpx.post(f"http://127.0.0.1:{port or self.port}/Ask", content=b"q", trust_env=False,
+                              headers={"bt_header_dendrite_hotkey": "5V"}).json().get("tag")
+        except (httpx.HTTPError, ValueError):
+            return None
+
+    def cli(self, *args):
+        r = subprocess.run([sys.executable, "-m", "handover.cli", *args], cwd=self.tmp, capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "PYTHONPATH": str(FAKE.parent.parent)})
+        return r.returncode, r.stdout + r.stderr
+
+    def busy_update(self, *args):
+        """An update needs traffic for its trial."""
+        end = threading.Event()
+
+        def ask():
+            while not end.is_set():
+                self.ask()
+                time.sleep(0.05)
+        t = threading.Thread(target=ask)
+        t.start()
+        try:
+            return self.cli("update", *args)
+        finally:
+            end.set()
+            t.join()
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_stop_signals_stop_the_miner(tmp_path, sig):
+    x = Cli(tmp_path)
+    p = x.spawn()
+    assert x.ask() == "v1"
+    p.send_signal(sig)
+    p.wait(20)
+    assert x.ask(x.a) is None
+
+
+def test_leftover_miner_is_not_mistaken_for_the_new_one(tmp_path):
+    x = Cli(tmp_path)
+    p = x.spawn()
+    p.kill()
+    p.wait()
+    assert x.ask(x.a) == "v1"                   # kill -9 cannot be caught, so the miner is still there
+    x.write(cmd("v2"))
+    p = x.spawn()
+    assert x.ask() == "v2"
+    p.terminate()
+    p.wait(20)
+
+
+def test_second_run_leaves_the_first_alone(tmp_path):
+    x = Cli(tmp_path)
+    p = x.spawn()
+    code, out = x.cli("run")
+    assert code == 1 and "already running" in out and x.ask() == "v1"
+    p.terminate()
+    p.wait(20)
+
+
+def test_port_held_by_another_program(tmp_path):
+    x = Cli(tmp_path)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", x.a))
+        s.listen()
+        code, out = x.cli("run")
+    assert code == 1 and "already used by another program" in out
+
+
+def test_edited_start_command_is_used(tmp_path):
+    x = Cli(tmp_path)
+    p = x.spawn()
+    assert x.busy_update("--start", cmd("v2"))[0] == 0 and x.ask() == "v2"
+    code, out = x.busy_update()                 # config not edited: the live version again, not the first one
+    assert code == 0 and x.ask() == "v2", out
+    x.write(cmd("v3"))
+    code, out = x.busy_update()
+    assert code == 0 and x.ask() == "v3" and " v3 " in out, out
+    p.terminate()
+    p.wait(20)
+    p = x.spawn()
+    assert x.ask() == "v3"
+    p.terminate()
+    p.wait(20)
+    x.write(cmd("v4"))
+    p = x.spawn()
+    assert x.ask() == "v4"
+    p.terminate()
+    p.wait(20)
+
+
+def test_live_miner_that_dies_during_an_update_is_restarted(tmp_path):
+    async def t():
+        c, out = cfg(tmp_path, trial_requests=10**6), []
+        async with running(c) as x:
+            job = asyncio.create_task(x.update(cmd("v2")))
+            x.busy = True
+            await asyncio.sleep(1)
+            x.current.proc.kill()
+            await asyncio.sleep(5)
+            await traffic(lambda: c.listen_port, 1, out)
+            assert set(out) == {"v1"}, collections.Counter(out)
+            job.cancel()
+    go(t())
+
+
+@pytest.mark.parametrize("text,says", [
+    ('start = "x {port}', "not valid TOML"), ('start = "x {port}"\nlisten_port = "8091"', "a whole number"),
+    ('start = "x {port}"\nlisten_port = 8091\ncwd = "/nope"', "cwd points to a folder that does not exist"),
+    ('start = "x {port}"\nlisten_port = 8091\nhotkey_uri = "//T"', "set netuid")])
+def test_config_messages(tmp_path, text, says):
+    (tmp_path / "handover.toml").write_text(text)
+    code, out = Cli.cli(type("X", (), {"tmp": tmp_path})(), "check")
+    assert code and says in out and "Traceback" not in out, out
+
+
+def test_update_with_nothing_running(tmp_path):
+    code, out = Cli(tmp_path).cli("update")
+    assert code == 1 and "handover run" in out

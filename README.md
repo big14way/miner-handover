@@ -33,6 +33,8 @@ An earlier version of Handover had no trial and missed 24 of 147 Synth requests 
 
 On testnet the chain made Handover wait its real 50 blocks, about 9 minutes, before the move. The validators re-read the address every 15, 40 and 90 seconds, and the last one was still calling the old server about a minute after the change. Handover kept the old server answering until it had moved.
 
+You can check the miner on the chain: testnet subnet 753, UID 6, hotkey `5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha`. Its published address is the second server's, `172.30.0.11:8091`. That is a private address, because both servers ran on one computer.
+
 In the local runs blocks are 48 times faster, and the validators re-read the address every 5, 12 and 25 seconds.
 
 Not tested yet: mainnet, two servers in different places on the internet, validators run by other people, and miners that need a GPU.

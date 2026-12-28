@@ -240,3 +240,9 @@ def test_config_mistakes(tmp_path):
         f.write_text(text)
         with pytest.raises(SystemExit, match=word.replace("{", r"\{")):
             load(f)
+
+
+def test_demo(capsys):
+    from handover.demo import demo
+    assert asyncio.run(asyncio.wait_for(demo(), 90)) == 0
+    assert "no validator saw the broken version" in capsys.readouterr().out

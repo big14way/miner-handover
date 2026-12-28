@@ -1,12 +1,54 @@
 # Miner Handover
 
-Miner Handover moves a running Bittensor miner to new code or a new server without missing validator requests, and goes back by itself if the new version fails.
+Miner Handover is a command-line tool for people who run Bittensor miners. It moves a running miner to new code or a new server without missing validator requests, and keeps the old version if the new one fails.
+
+On the public testnet, three validators sent 6,177 requests through a good update, a broken update and a server move. None were missed. [Results and how to check them](#test-results).
+
+## See it work in half a minute
+
+Needs Python 3.11 or later, on Linux or macOS. No wallet, chain or miner.
+
+```sh
+git clone https://github.com/big14way/miner-handover && cd miner-handover
+python3 -m venv .venv && .venv/bin/pip install .
+.venv/bin/handover demo
+```
+
+It updates a toy miner three ways while pretend validators keep asking. Counts vary a little from run to run:
+
+```
+1. Update by hand: stop v1, start v2
+   => 102 of 165 requests missed (30 by v1, 33 by v2)
+2. handover update: v1 to v2
+   => 0 of 249 requests missed (135 by v1, 114 by v2)
+3. handover update: v2 to v3, and v3 fails every request
+   => 0 of 165 requests missed (165 by v2)
+```
+
+## For judges
+
+Track 2, Developer Tools & Infrastructure. All the code was written during the hackathon.
+
+| Criterion | Where to look |
+|---|---|
+| Problem relevance | [The problem](#the-problem): the chain blocks a quick second address change on 138 of 146 live subnets |
+| Practical utility | `handover demo`, then [What it does](#what-it-does) |
+| Technical execution and reliability | [Test results](#test-results) on public testnet and with a live subnet's miner; [Security](#security); [`tests/`](tests) |
+| Originality | [How it is done today](#how-it-is-done-today) |
+| Developer experience | One config file and a few commands: [Set up](#set-up) |
+| Interoperability | Works with v10 and v11 SDK miners without changing their code; any miner you can start with one command and a `{port}` |
 
 ## The problem
 
 Validators only find a miner through the address it publishes on chain, and each validator re-reads that address in its own time. Stop the old miner too early and the slower validators keep calling a dead address.
 
 Going back is slow too. After an address change, the chain refuses another one for a set number of blocks. On 27 December 2026 that was 50 blocks (about 10 minutes) on 138 of 146 live subnets.
+
+## How it is done today
+
+Bittensor's [mining guide](https://bittensor.com/docs/guides/mining) gives the right order for a move: start the miner on the new machine, publish the new address, wait until the old machine stops receiving validator traffic, then stop it. Done by hand, that means watching logs on two servers. For a code update on one server, the usual way is to restart the process, and requests fail while it loads.
+
+Handover carries out those steps and checks each one before the next. It also tests the new version on copies of real requests before any validator depends on it.
 
 ## What it does
 
@@ -41,14 +83,7 @@ Not tested yet: mainnet, two servers in different places on the internet, valida
 
 ## Set up
 
-Needs Python 3.11 or later, on Linux or macOS.
-
-```sh
-git clone https://github.com/big14way/miner-handover && cd miner-handover
-python3 -m venv .venv && .venv/bin/pip install .
-```
-
-Write a `handover.toml`:
+Install it as in [the demo](#see-it-work-in-half-a-minute), then write a `handover.toml` next to it:
 
 ```toml
 start = "python neurons/miner.py --netuid 1 --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port}"
@@ -76,7 +111,15 @@ On a new server, with the same hotkey file and its own `public_ip`:
 .venv/bin/handover takeover --stop-old
 ```
 
+## Security
+
+- Handover needs the hotkey file, which the miner already uses. It never needs the coldkey.
+- Its own commands are signed with the miner's hotkey, and any other key is refused. A command that starts a program (`update`) is also accepted only from the same server.
+- Validators' signed requests are passed on byte for byte, so the miner still checks every signature itself.
+
 ## Limits
+
+- A trial needs real requests. On a quiet subnet, an update waits until enough have arrived.
 
 - During a trial your miner's work is done twice. If each request has a side effect, such as submitting a job, set `trial_requests = 0`.
 - An update needs room for two copies of the miner at once. If your GPU can't hold both, use a second server.
@@ -93,4 +136,4 @@ tests/testnet/run.sh NETUID WALLETS   # needs Docker and four registered testnet
 tests/real_subnet/run.sh       # needs Docker and internet, about 7 minutes: Synth's miner
 ```
 
-MIT licence.
+[MIT licence](LICENSE).

@@ -17,11 +17,20 @@ A small relay sits on the port validators call and passes their signed requests 
 
 It works with miners on the v10 and v11 SDKs, because it runs as a separate program and never re-signs a request.
 
-## Test result
+## Test results
 
-28 December 2026, two containers acting as separate servers, a local Bittensor chain (release v602) and the official example miner on the v10 SDK. Three validators re-read the miner's address every 5, 12 and 25 seconds and kept sending requests while the miner was updated on server A and then moved to server B.
+28 December 2026, on a local Bittensor chain (release v602), with containers acting as separate servers. Three validators re-read the miner's address every 5, 12 and 25 seconds and kept asking throughout.
 
-**0 of 1,081 requests were missed.** Local blocks are 48 times faster than on the live network. It has not been tested on testnet or mainnet yet.
+| Miner | What happened to it | Correct answers |
+|---|---|---|
+| [Synth](https://github.com/mode-network/synth-subnet) (subnet 50), published code | a good update, a broken update, then a move to a second server | **162 of 162** |
+| Official example miner | a good update, then a move to a second server | **1,261 of 1,261** |
+
+The Synth requests were sent and checked by Synth's own validator code. Each answer is 1,000 simulated price paths, about 3 MB, built from a live price. The broken update could not reach its price source. It failed its trial and no validator saw it.
+
+An earlier version of Handover had no trial and missed 24 of 147 Synth requests during the same broken update, because the new version took too long to fail. That is why the trial exists.
+
+Local blocks are 48 times faster than on the live network. Handover has not run on testnet or mainnet yet.
 
 ## Set up
 
@@ -71,8 +80,9 @@ On a new server, with the same hotkey file and its own `public_ip`:
 ## Tests
 
 ```sh
-.venv/bin/pip install -e '.[dev]' && .venv/bin/pytest -n 5
-tests/two_servers/run.sh       # needs Docker: two servers, a local chain and the official example miner
+.venv/bin/pip install -e '.[dev]' && .venv/bin/pytest -n 8
+tests/two_servers/run.sh       # needs Docker, about 3 minutes: the official example miner
+tests/real_subnet/run.sh       # needs Docker and internet, about 7 minutes: Synth's miner
 ```
 
 MIT licence.

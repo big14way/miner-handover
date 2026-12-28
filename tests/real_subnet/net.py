@@ -10,7 +10,7 @@ VALS = {"ValFast": "172.30.0.21", "ValMid": "172.30.0.22", "ValSlow": "172.30.0.
 async def main():
     async with bt.Subtensor(sys.argv[1]) as c:
         async def do(what, who, name):
-            for _ in range(5):
+            for _ in range(30):         # the chain refuses admin changes for a few blocks in every epoch
                 r = await (c.execute(what, who) if hasattr(what, "op") or isinstance(what, bt.Intent) else c.submit_call(what, who))
                 if r.success:
                     return

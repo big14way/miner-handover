@@ -395,3 +395,82 @@ def test_config_messages(tmp_path, text, says):
 def test_update_with_nothing_running(tmp_path):
     code, out = Cli(tmp_path).cli("update")
     assert code == 1 and "handover run" in out
+
+
+def test_new_miner_that_refuses_everyone_fails_its_trial(tmp_path):
+    async def t():
+        c, out = cfg(tmp_path), []
+        async with running(c) as x:
+            job = asyncio.create_task(traffic(lambda: c.listen_port, 4, out))
+            await d.call(x.key, f"http://127.0.0.1:{c.listen_port}", "update", {"start": cmd("v2", "refuse")})
+            await job
+            assert not x.busy and "kept the old miner" in x.phase and set(out) == {"v1"}, x.phase
+    go(t())
+
+
+def test_callers_the_live_miner_also_refuses_do_not_fail_a_trial(tmp_path):
+    async def t():
+        c, out = cfg(tmp_path, mode="refuse"), []
+        async with running(c) as x:
+            job = asyncio.create_task(traffic(lambda: c.listen_port, 3, out))
+            await d.call(x.key, f"http://127.0.0.1:{c.listen_port}", "update", {"start": cmd("v2", "refuse")})
+            await job
+            assert x.busy and x.relay.trial.bad == x.relay.trial.good == 0
+            await d.call(x.key, f"http://127.0.0.1:{c.listen_port}", "cancel")
+            await idle(x)
+    go(t())
+
+
+@pytest.mark.parametrize("trial,says", [(3, "kept the old miner: the update was cancelled"), (0, "went back to the old miner")])
+def test_cancel(tmp_path, trial, says):
+    async def t():
+        c, out = cfg(tmp_path, trial_requests=trial, watch_seconds=30), []
+        base = f"http://127.0.0.1:{c.listen_port}"
+        async with running(c) as x:
+            with pytest.raises(RuntimeError, match="nothing to cancel"):
+                await d.call(x.key, base, "cancel")
+            await d.call(x.key, base, "update", {"start": cmd("v2")})       # no traffic, so it waits
+            while not ("trial" in x.phase or "switched" in x.phase):
+                await asyncio.sleep(0.05)
+            await d.call(x.key, base, "cancel")
+            await idle(x)
+            assert says in x.phase
+            await traffic(lambda: c.listen_port, 0.5, out)
+            assert set(out) == {"v1"} and x.saved_start() == cmd("v1")
+            await d.call(x.key, base, "update", {"start": cmd("v2")})       # the next update is not blocked
+            await d.call(x.key, base, "cancel")
+            await idle(x)
+    go(t())
+
+
+def test_validators_are_remembered_after_a_restart(tmp_path):
+    async def t():
+        c, out = cfg(tmp_path), []
+        async with running(c):
+            await traffic(lambda: c.listen_port, 0.5, out, who="5Early")
+        async with running(c) as x:
+            assert "5Early" in x.status()["seen"]
+    go(t())
+
+
+def test_v11_signatures_survive_an_update(tmp_path):
+    async def t():
+        c = cfg(tmp_path, mode="v11")
+        who, me = (bt.keyfiles.Keypair.create_from_uri(u) for u in ("//Validator", "//Test"))
+        out = []
+        async with running(c) as x, httpx.AsyncClient(timeout=10) as cl:
+            await d.call(x.key, f"http://127.0.0.1:{c.listen_port}", "update", {"start": cmd("v2", "v11")})
+            while x.busy:
+                h = bt.http_auth.sign(who, method="POST", path="/Ask", body=b"q", receiver_ss58=me.ss58_address)
+                r = await cl.post(f"http://127.0.0.1:{c.listen_port}/Ask", content=b"q", headers=h)
+                out.append(r.json().get("tag") or r.text)
+                await asyncio.sleep(0.05)
+            assert set(out) == {"v1", "v2"}, collections.Counter(out)
+            bad = await cl.post(f"http://127.0.0.1:{c.listen_port}/Ask", content=b"changed", headers=h)
+            assert bad.status_code == 401
+    go(t())
+
+
+def test_missing_wallet_message(tmp_path):
+    with pytest.raises(SystemExit, match="no hotkey file at .*hotkey_uri"):
+        signer(Config(start="x {port}", listen_port=1, wallet_path=str(tmp_path)))

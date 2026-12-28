@@ -21,13 +21,13 @@ class Trial:
         self.good = self.bad = self.bad_in_a_row = 0
         self.tasks = set()
 
-    def copy(self, relay, request, body):
+    def copy(self, relay, request, body, live):
         if len(self.tasks) < self.MAX_OPEN:
-            t = asyncio.create_task(self._run(relay, request, body))
+            t = asyncio.create_task(self._run(relay, request, body, live))
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
 
-    async def _run(self, relay, request, body):
+    async def _run(self, relay, request, body, live):
         ok = False
         try:
             async with asyncio.timeout(self.timeout):
@@ -35,8 +35,8 @@ class Trial:
                 try:
                     async for _ in up.aiter_raw():
                         pass
-                    if 400 <= up.status_code < 500:
-                        return              # refused callers say nothing about the miner's health
+                    if 400 <= up.status_code < 500 and not 0 < await live < 400:
+                        return              # the live miner did not accept this caller either
                     ok = up.status_code < 400
                 finally:
                     await up.aclose()
@@ -97,8 +97,18 @@ class Relay:
     async def handle(self, request):
         body = await request.body()
         self.stats["requests"] += 1
+        live = asyncio.get_running_loop().create_future()       # the status the caller gets
         if self.trial and VIA not in dict(request.headers.raw):
-            self.trial.copy(self, request, body)
+            self.trial.copy(self, request, body, live)
+        try:
+            r = await self._answer(request, body)
+            live.set_result(r.status_code)
+            return r
+        finally:
+            if not live.done():
+                live.set_result(0)
+
+    async def _answer(self, request, body):
         targets = [t for t in (self.primary, self.fallback) if t]
         for i, base in enumerate(targets):
             last = i == len(targets) - 1

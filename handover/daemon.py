@@ -59,6 +59,9 @@ class Daemon:
         self.config_start = cfg.start   # `start` in the config when the live version was chosen
         self.stopping = asyncio.Event()
         self.state_file = Path(cfg.state_dir) / "state.json"
+        self.seen_file = Path(cfg.state_dir) / "seen.json"
+        self.updating = False
+        self.cancelled = asyncio.Event()
 
     def note(self, text):
         self.phase = text
@@ -75,6 +78,25 @@ class Daemon:
             pass
         return self.cfg.start
 
+    def load_seen(self):
+        """The validators answered before a restart, so that a later move still waits for them."""
+        with contextlib.suppress(OSError, ValueError):
+            now = time.time()
+            self.relay.seen.update({k: t for k, t in json.loads(self.seen_file.read_text()).items() if now - t < 86400})
+
+    def save_seen(self):
+        tmp = self.seen_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.relay.seen))
+        tmp.replace(self.seen_file)
+
+    async def keep_seen(self):
+        while not self.stopping.is_set():
+            await self.pause(5)
+            try:
+                self.save_seen()
+            except OSError as e:
+                self.note(f"could not save the list of validators: {e}")
+
     def save(self):
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state_file.with_suffix(".tmp")
@@ -86,15 +108,16 @@ class Daemon:
         port = next(p for p in self.cfg.miner_ports if p != self.current.port)
         new = self.spare = Miner(self.cfg, start, port, self.current.address)
         old = self.current
+        self.cancelled.clear()
+        self.updating = True
         try:
             self.note("starting the new miner beside the old one")
             await new.start()
-            await new.ready()
-            await self.run_trial(new)
+            await self.unless_cancelled(self.prove(new))
         except Exception as e:
             self.end_trial()
             await new.stop()
-            self.spare = None
+            self.spare, self.updating = None, False
             self.note(f"kept the old miner: {e}")
             return
         self.reverted.clear()
@@ -102,7 +125,7 @@ class Daemon:
         self.note(f"switched; old miner stays as a safety net for {self.cfg.watch_seconds:.0f} s")
         end = time.time() + self.cfg.watch_seconds
         waiting = False
-        while new.alive and not self.reverted.is_set():
+        while new.alive and not self.reverted.is_set() and not self.cancelled.is_set():
             if time.time() > end:
                 if self.relay.good >= self.cfg.min_good:
                     break
@@ -110,8 +133,9 @@ class Daemon:
                     waiting = True
                     self.note(f"keeping the old miner until the new one has answered {self.cfg.min_good} real requests")
             await asyncio.sleep(0.2)
-        if self.reverted.is_set() or not new.alive:
-            why = "failed on real requests" if self.reverted.is_set() else "stopped running"
+        self.updating = False
+        if self.reverted.is_set() or not new.alive or self.cancelled.is_set():
+            why = "failed on real requests" if self.reverted.is_set() else "stopped running" if not new.alive else "was cancelled"
             self.relay.point(old.url)
             await new.stop()
             self.spare = None
@@ -124,6 +148,22 @@ class Daemon:
         await self.drain(old.url)
         await old.stop()
         self.note("update finished; old miner stopped")
+
+    async def prove(self, new):
+        await new.ready()
+        await self.run_trial(new)
+
+    async def unless_cancelled(self, coro):
+        work, cancel = asyncio.create_task(coro), asyncio.create_task(self.cancelled.wait())
+        try:
+            await asyncio.wait([work, cancel], return_when=asyncio.FIRST_COMPLETED)
+            if not work.done():
+                raise RuntimeError("the update was cancelled")
+            work.result()
+        finally:
+            for t in (work, cancel):
+                t.cancel()
+            await asyncio.gather(work, cancel, return_exceptions=True)
 
     async def run_trial(self, new):
         """The old miner keeps answering while the new one works on copies of the same requests."""
@@ -271,6 +311,11 @@ class Daemon:
             if data.get("url"):
                 self.relay.trial = Trial(self.resolve(*data["url"].removeprefix("http://").rsplit(":", 1)), self.cfg.trial_timeout)
             return JSONResponse({"ok": True})
+        if action == "cancel":
+            if not self.updating:
+                return JSONResponse({"error": "no update is waiting; there is nothing to cancel"}, 409)
+            self.cancelled.set()
+            return JSONResponse({"ok": True})
         if action == "stop":
             self.stopping.set()
             return JSONResponse({"ok": True})
@@ -370,6 +415,8 @@ class Daemon:
                 return
             first.result()
             self.relay.point(self.current.url)
+            if not self.takeover:       # on a new server, only validators that reach it from now on have moved
+                self.load_seen()
             app = Starlette(routes=[
                 Route(ADMIN + "{action}", self.admin, methods=["POST"]),
                 Route("/{path:path}", self.relay.handle, methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])])
@@ -385,11 +432,13 @@ class Daemon:
             if old:
                 self.job(self.take_over(old))
             alive = asyncio.create_task(self.keep_alive())
+            seen = asyncio.create_task(self.keep_seen())
             await asyncio.wait([web, stop], return_when=asyncio.FIRST_COMPLETED)
             self.stopping.set()
             server.should_exit = True
             await web
             await alive
+            await seen
         finally:
             for m in (self.spare, self.current):
                 if m:

@@ -1,4 +1,5 @@
-"""python fake_miner.py PORT TAG MODE   modes: ok, bad (500 on work), slowbad (500 after 1.5 s), crash (exits at once), stream"""
+"""python fake_miner.py PORT TAG MODE   modes: ok, bad (500 on work), slowbad (500 after 1.5 s), crash (exits at once), stream,
+refuse (401), v11 (checks the signature with the v11 SDK)"""
 import asyncio, sys
 import uvicorn
 from starlette.applications import Starlette
@@ -16,6 +17,15 @@ async def work(r):
         await asyncio.sleep(1.5)
     if mode in ("bad", "slowbad"):
         return JSONResponse({"error": "model failed"}, 500)
+    if mode == "refuse":
+        return JSONResponse({"error": "not allowed"}, 401)
+    if mode == "v11":
+        import bittensor as bt
+        me = bt.keyfiles.Keypair.create_from_uri("//Test").ss58_address
+        try:
+            bt.http_auth.verify(r.headers, body, method=r.method, path=r.url.path, self_hotkey_ss58=me, expected_crypto_type=bt.CRYPTO_SR25519)
+        except bt.http_auth.AuthError as e:
+            return JSONResponse({"error": str(e)}, 401)
     if mode == "stream":
         async def parts():
             for i in range(20):

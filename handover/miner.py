@@ -92,7 +92,7 @@ class Miner:
         end = asyncio.get_running_loop().time() + self.cfg.ready_timeout
         while True:
             if not self.alive:
-                raise RuntimeError(f"miner exited with code {self.proc.returncode}: {self.last_line()} (full log: miner-{self.port}.log)")
+                raise RuntimeError(f"miner exited with code {self.proc.returncode}: {self.last_line()} (full log: {Path(self.cfg.state_dir) / f'miner-{self.port}.log'})")
             if await port_open(self.cfg.miner_host, self.port):
                 break
             if asyncio.get_running_loop().time() > end:

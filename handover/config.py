@@ -68,4 +68,8 @@ def signer(c: Config):
     if c.hotkey_uri:
         from bittensor.keyfiles import Keypair
         return Keypair.create_from_uri(c.hotkey_uri)
-    return bt.Wallet(name=c.wallet, hotkey=c.hotkey, path=str(Path(c.wallet_path).expanduser())).hotkey
+    folder = Path(c.wallet_path).expanduser()
+    if not (f := folder / c.wallet / "hotkeys" / c.hotkey).exists():
+        raise SystemExit(f"handover: no hotkey file at {f}. Set wallet, hotkey and wallet_path, "
+                         'or set hotkey_uri = "//Test" to try your miner on this computer without a wallet.')
+    return bt.Wallet(name=c.wallet, hotkey=c.hotkey, path=str(folder)).hotkey

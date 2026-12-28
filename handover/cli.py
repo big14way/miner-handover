@@ -32,6 +32,8 @@ async def command(cfg, action, data=None, follow=False):
         print(json.dumps(r, indent=2))
     if action == "update":
         print("start command:", r["start"], flush=True)
+    if action == "cancel":
+        print("cancelling the update; the old miner stays")
     shown = 0
     while follow:
         await asyncio.sleep(0.5)
@@ -54,8 +56,9 @@ def main():
     t.add_argument("--stop-old", action="store_true", help="stop the old server once every validator has moved")
     u = s.add_parser("update", help="switch to new code on this server")
     u.add_argument("--start", default="", help="new start command; default is the one in the config")
-    s.add_parser("status")
-    s.add_parser("stop")
+    s.add_parser("cancel", help="give up on the update that is running and keep the old version")
+    s.add_parser("status", help="show what is running and which validators have called")
+    s.add_parser("stop", help="stop handover and the miner")
     s.add_parser("check", help="show registration, published address and when it can change")
     o = a.parse_args()
     if o.cmd == "demo":

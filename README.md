@@ -2,7 +2,7 @@
 
 Miner Handover is a command-line tool for people who run Bittensor miners. It moves a running miner to new code or a new server without missing validator requests, and keeps the old version if the new one fails.
 
-On the public testnet, three validators sent 6,177 requests through a good update, a broken update and a server move. None were missed. [Results](#test-results), [raw log](results/testnet-2026-12-28.txt) and [the miner on the chain](#test-results).
+On the public testnet, it took a miner through a good update, a broken update and a move between two real servers while three validators sent 7,092 requests over the internet. The changes caused none of them to fail. The miner's own replay check refused 11, and it does the same without Handover. [Results](#test-results), [raw log](results/internet-2026-12-28.txt) and [the miner on the chain](#test-results).
 
 ## Try it
 
@@ -61,11 +61,12 @@ It works with miners on the v10 and v11 SDKs, because it runs as a separate prog
 
 ## Test results
 
-28 December 2026. Containers acted as separate servers, and three validators kept asking throughout.
+28 December 2026. Three validators kept asking throughout. In the first run the miner was on two servers with public addresses in Stockholm, and the validators called from another country. In the others, containers on one computer acted as the servers.
 
 | Chain | Miner | What happened to it | Correct answers |
 |---|---|---|---|
-| **Public testnet** | Official example miner | a good update, a broken update, then a move to a second server | **6,177 of 6,177** ([log](results/testnet-2026-12-28.txt)) |
+| **Public testnet, over the internet** | Official example miner | a good update, a broken update, then a move to a second server | **7,081 of 7,092**, [none lost to a change](#the-11-refused-requests) ([log](results/internet-2026-12-28.txt)) |
+| Public testnet, one computer | Official example miner | the same | **6,177 of 6,177** ([log](results/testnet-2026-12-28.txt)) |
 | Local | [Synth](https://github.com/mode-network/synth-subnet) (subnet 50), published code | a good update, a broken update, then a move to a second server | **162 of 162** ([log](results/synth-2026-12-28.txt)) |
 | Local | Official example miner | a good update, then a move to a second server | **1,144 of 1,144** ([log](results/example-miner-2026-12-28.txt)) |
 
@@ -73,15 +74,21 @@ The Synth requests were sent and checked by Synth's own validator code. Each ans
 
 An earlier version of Handover had no trial and missed 24 of 147 Synth requests during the same broken update, because the new version took too long to fail ([log](results/synth-before-trial-2026-12-28.txt)). That is why the trial exists.
 
-On testnet the chain made Handover wait its real 50 blocks, about 9 minutes, before the move. The validators re-read the address every 15, 40 and 90 seconds, and the last one was still calling the old server about a minute after the change. Handover kept the old server answering until it had moved.
+On testnet the chain made Handover wait its real 50 blocks, about 9 minutes, before the move. The validators re-read the address every 15, 40 and 90 seconds, and the last one was still calling the old server about a minute after the first had moved. Handover kept the old server answering until it had moved.
 
-You can check the miner on the chain: testnet subnet 753, UID 6, hotkey `5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha`. Its published address is the second server's, `172.30.0.11:8091`. That is a private address, because both servers ran on one computer.
+### The 11 refused requests
 
-The two local runs were repeated on the current version. The testnet run was made earlier the same day, before fixes to stopping, restarting and config edits.
+A Bittensor miner refuses a request that arrives after a newer one from the same validator, as protection against replays. On a bumpy connection, requests sometimes overtake each other. The miner's log gives that reason for all 11. Four came while the new server was waiting for the chain, over five minutes before the address changed, and seven came about six minutes after the move had finished.
+
+To check that Handover does not cause it, the same miner was called with and without Handover at the same moments, with 8% packet loss added. It refused 80 of 1,952 requests with Handover and 84 of 1,952 without, all for that reason ([script](tests/internet/direct_compare.py)).
+
+You can check the miner on the chain: testnet subnet 753, UID 6, hotkey `5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha`. Its published address is the second server's, `56.228.27.35:8091`. The test is over and that server has been deleted, so it no longer answers.
+
+All runs are on the current version except the one-computer testnet run, made earlier the same day, before fixes to stopping, restarting and config edits.
 
 In the local runs blocks are 48 times faster, and the validators re-read the address every 5, 12 and 25 seconds.
 
-**Not done yet:** mainnet, two servers in different places on the internet, validators run by other people, and miners that need a GPU.
+**Not done yet:** mainnet, two servers in different countries, validators run by other people, and miners that need a GPU.
 
 ## Set up
 
@@ -137,6 +144,7 @@ On a new server, with the same hotkey file and its own `public_ip`:
 .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest -n 8
 tests/two_servers/run.sh       # needs Docker, about 3 minutes: the official example miner
 tests/testnet/run.sh NETUID WALLETS   # needs Docker and four registered testnet keys, about 18 minutes
+tests/internet/run.sh NETUID WALLETS SERVER_A SERVER_B   # two Ubuntu servers prepared with tests/internet/setup.sh, about 22 minutes
 tests/real_subnet/run.sh       # needs Docker and internet, about 7 minutes: Synth's miner
 ```
 

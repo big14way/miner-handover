@@ -1,0 +1,210 @@
+# tests/internet/run.sh on public testnet, 28 December 2026: two servers in Stockholm with public addresses, validators calling from another country
+10:13:09 --- server A starts the miner
+hotkey     5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha
+subnet     753: registered as UID 6
+published  13.62.228.229:8091
+next address change allowed in 48 blocks (about 10 min); limit is 50 blocks
+10:14:20 --- good update
+start command: env BT_NO_PARSE_CLI_ARGS=false PYTHONPATH=~/template ~/old/bin/python ~/template/neurons/miner.py --netuid 753 --subtensor.network test --wallet.name handover-test --wallet.hotkey miner --wallet.path ~/wallets --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port} --logging.logging_dir /tmp/l{port}
+starting the new miner beside the old one
+trial: the new miner gets copies of real requests until it has answered 3
+switched; old miner stays as a safety net for 30 s
+update finished; old miner stopped
+10:15:00 --- broken update: the new version fails every request
+start command: env BT_NO_PARSE_CLI_ARGS=false PYTHONPATH=~/broken ~/old/bin/python ~/broken/neurons/miner.py --netuid 753 --subtensor.network test --wallet.name handover-test --wallet.hotkey miner --wallet.path ~/wallets --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port} --logging.logging_dir /tmp/l{port}
+starting the new miner beside the old one
+trial: the new miner gets copies of real requests until it has answered 3
+kept the old miner: the new one failed 3 trial requests; no validator saw it
+10:15:10 --- move to server B
+10:34:13 --- server A
+10:13:51 miner is running behind port 8091
+10:14:24 starting the new miner beside the old one
+10:14:28 trial: the new miner gets copies of real requests until it has answered 3
+10:14:29 switched; old miner stays as a safety net for 30 s
+10:14:59 update finished; old miner stopped
+10:15:03 starting the new miner beside the old one
+10:15:09 trial: the new miner gets copies of real requests until it has answered 3
+10:15:09 kept the old miner: the new one failed 3 trial requests; no validator saw it
+0
+10:34:16 --- server B
+10:15:18 miner is running behind port 8091
+10:15:18 trial: the old server sends copies of real requests here until 3 are answered
+10:15:19 chain allows the next address change in 41 blocks; waiting
+10:24:03 address published; the old server still answers anyone who has not moved
+10:24:03 2 of 3 validators have moved
+10:24:52 3 of 3 validators have moved
+10:25:51 move finished; old server told to stop
+hotkey     5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha
+subnet     753: registered as UID 6
+published  56.228.27.35:8091
+next address change allowed now; limit is 50 blocks
+10:14:08 valslow now calls 13.62.228.229
+10:14:08 valmid now calls 13.62.228.229
+10:14:09 valfast now calls 13.62.228.229
+10:23:44 valfast now calls 56.228.27.35
+10:23:57 valmid now calls 56.228.27.35
+10:24:51 valslow now calls 56.228.27.35
+{
+ "requests": 7092,
+ "missed": 11,
+ "by_address": {
+  "valslow 13.62.228.229:8091": 1274,
+  "valmid 13.62.228.229:8091": 1165,
+  "valfast 13.62.228.229:8091": 1139,
+  "valfast 56.228.27.35:8091": 1224,
+  "valmid 56.228.27.35:8091": 1199,
+  "valslow 56.228.27.35:8091": 1091
+ },
+ "failures": {
+  "valfast 13.62.228.229:8091 401": 1,
+  "valslow 13.62.228.229:8091 401": 2,
+  "valmid 13.62.228.229:8091 401": 1,
+  "valfast 56.228.27.35:8091 401": 2,
+  "valmid 56.228.27.35:8091 401": 3,
+  "valslow 56.228.27.35:8091 401": 2
+ },
+ "first_failures": [
+  [
+   257.56,
+   "valfast",
+   "13.62.228.229:8091",
+   false,
+   401
+  ],
+  [
+   257.56,
+   "valslow",
+   "13.62.228.229:8091",
+   false,
+   401
+  ],
+  [
+   257.56,
+   "valmid",
+   "13.62.228.229:8091",
+   false,
+   401
+  ],
+  [
+   258.07,
+   "valslow",
+   "13.62.228.229:8091",
+   false,
+   401
+  ],
+  [
+   1064.03,
+   "valfast",
+   "56.228.27.35:8091",
+   false,
+   401
+  ],
+  [
+   1064.04,
+   "valmid",
+   "56.228.27.35:8091",
+   false,
+   401
+  ],
+  [
+   1064.04,
+   "valslow",
+   "56.228.27.35:8091",
+   false,
+   401
+  ],
+  [
+   1071.6,
+   "valfast",
+   "56.228.27.35:8091",
+   false,
+   401
+  ]
+ ],
+ "control_requests": 7092,
+ "control_missed": 70,
+ "first_control_failures": [
+  [
+   154.63,
+   "valmid",
+   "13.62.228.229",
+   false,
+   "TimeoutError"
+  ],
+  [
+   156.65,
+   "valfast",
+   "13.62.228.229",
+   false,
+   "TimeoutError"
+  ],
+  [
+   156.65,
+   "valmid",
+   "13.62.228.229",
+   false,
+   "TimeoutError"
+  ],
+  [
+   156.15,
+   "valfast",
+   "13.62.228.229",
+   false,
+   "TimeoutError"
+  ],
+  [
+   157.66,
+   "valfast",
+   "13.62.228.229",
+   false,
+   "TimeoutError"
+  ],
+  [
+   158.17,
+   "valmid",
+   "13.62.228.229",
+   false,
+   "TimeoutError"
+  ],
+  [
+   159.17,
+   "valfast",
+   "13.62.228.229",
+   false,
+   "TimeoutError"
+  ],
+  [
+   159.17,
+   "valmid",
+   "13.62.228.229",
+   false,
+   "TimeoutError"
+  ]
+ ]
+}
+
+# why the miner refused 11 requests (from its own log on each server)
+server A: 2026-12-28 10:18:21.359 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server A: 2026-12-28 10:18:21.390 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server A: 2026-12-28 10:18:21.409 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server A: 2026-12-28 10:18:21.597 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server B: 2026-12-28 10:31:47.132 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server B: 2026-12-28 10:31:47.141 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server B: 2026-12-28 10:31:47.146 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server B: 2026-12-28 10:31:54.433 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server B: 2026-12-28 10:31:54.441 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server B: 2026-12-28 10:31:54.445 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+server B: 2026-12-28 10:32:03.539 |  ERROR   | NotVerifiedException: Not Verified with error: Nonce is too old, a newer one was last processed
+
+# tests/internet/direct_compare.py: the same miner with and without Handover, 8% packet loss added, both called at the same moment
+qdisc netem 8001: root refcnt 12 limit 1000 delay 40ms  20ms loss 8% seed 893080495359174234
+{
+ "requests": {
+  "with Handover": 1952,
+  "without Handover": 1952
+ },
+ "failures": {
+  "with Handover: 401 Not Verified with error: Nonce is too old, a newer one was last processed": 80,
+  "without Handover: 401 Not Verified with error: Nonce is too old, a newer one was last processed": 84
+ }
+}

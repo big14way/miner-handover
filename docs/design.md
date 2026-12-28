@@ -84,7 +84,7 @@ All of this is built and working:
 
 Handover runs beside the miner as a separate program, so it does not depend on the subnet's code or on the SDK version the miner uses.
 
-It has been tested with the official example miner on public testnet (subnet 753, UID 6) and with the published miner of Synth, subnet 50, on a local chain. Results and raw logs are in the [README](../README.md#test-results).
+It has been tested with the official example miner on public testnet (subnet 753, UID 6), including a move between two real servers over the internet, and with the published miner of Synth, subnet 50, on a local chain. Results and raw logs are in the [README](../README.md#test-results).
 
 ## 4. Initial roadmap
 
@@ -93,10 +93,10 @@ It has been tested with the official example miner on public testnet (subnet 753
 - Relay, updates, trials and server moves
 - A 30-second demo that needs no wallet or chain
 - Tests on a local chain and on public testnet
+- A move between two real servers over the internet, on public testnet
 
 **Before the final submission, 19 January 2027**
 
-- A move between two real servers over the internet, on public testnet
 - Demo video and pitch
 - Another check of the install and demo by someone starting from the README
 

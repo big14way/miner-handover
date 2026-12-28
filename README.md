@@ -19,18 +19,23 @@ It works with miners on the v10 and v11 SDKs, because it runs as a separate prog
 
 ## Test results
 
-28 December 2026, on a local Bittensor chain (release v602), with containers acting as separate servers. Three validators re-read the miner's address every 5, 12 and 25 seconds and kept asking throughout.
+28 December 2026. Containers acted as separate servers, and three validators kept asking throughout.
 
-| Miner | What happened to it | Correct answers |
-|---|---|---|
-| [Synth](https://github.com/mode-network/synth-subnet) (subnet 50), published code | a good update, a broken update, then a move to a second server | **162 of 162** |
-| Official example miner | a good update, then a move to a second server | **1,261 of 1,261** |
+| Chain | Miner | What happened to it | Correct answers |
+|---|---|---|---|
+| **Public testnet** | Official example miner | a good update, a broken update, then a move to a second server | **6,177 of 6,177** |
+| Local | [Synth](https://github.com/mode-network/synth-subnet) (subnet 50), published code | a good update, a broken update, then a move to a second server | **162 of 162** |
+| Local | Official example miner | a good update, then a move to a second server | **1,261 of 1,261** |
 
 The Synth requests were sent and checked by Synth's own validator code. Each answer is 1,000 simulated price paths, about 3 MB, built from a live price. The broken update could not reach its price source. It failed its trial and no validator saw it.
 
 An earlier version of Handover had no trial and missed 24 of 147 Synth requests during the same broken update, because the new version took too long to fail. That is why the trial exists.
 
-Local blocks are 48 times faster than on the live network. Handover has not run on testnet or mainnet yet.
+On testnet the chain made Handover wait its real 50 blocks, about 9 minutes, before the move. The validators re-read the address every 15, 40 and 90 seconds, and the last one was still calling the old server about a minute after the change. Handover kept the old server answering until it had moved.
+
+In the local runs blocks are 48 times faster, and the validators re-read the address every 5, 12 and 25 seconds.
+
+Not tested yet: mainnet, two servers in different places on the internet, validators run by other people, and miners that need a GPU.
 
 ## Set up
 
@@ -82,6 +87,7 @@ On a new server, with the same hotkey file and its own `public_ip`:
 ```sh
 .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest -n 8
 tests/two_servers/run.sh       # needs Docker, about 3 minutes: the official example miner
+tests/testnet/run.sh NETUID WALLETS   # needs Docker and four registered testnet keys, about 18 minutes
 tests/real_subnet/run.sh       # needs Docker and internet, about 7 minutes: Synth's miner
 ```
 

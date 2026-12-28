@@ -1,0 +1,12 @@
+start = "env BT_NO_PARSE_CLI_ARGS=false /old/bin/python neurons/miner.py --netuid NETUID --subtensor.network test --wallet.name handover-test --wallet.hotkey miner --wallet.path /wallets --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port} --logging.logging_dir /tmp/l{port}"
+cwd = "/template"
+listen_port = 8091
+public_ip = "PUBLIC_IP"
+netuid = NETUID
+network = "test"
+wallet = "handover-test"
+hotkey = "miner"
+wallet_path = "/wallets"
+watch_seconds = 15
+quiet_seconds = 30
+state_dir = "/state"

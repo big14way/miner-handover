@@ -1,0 +1,42 @@
+[(0, '26.980473043β', True), (1, '0.000000000β', False), (2, '79,015.461495146β', True), (3, '79,015.461495146β', True), (4, '79,015.461495146β', True)]
+--- good update
+starting the new miner beside the old one
+switched; old miner stays as a safety net for 15 s
+keeping the old miner until the new one has answered 3 real requests
+update finished; old miner stopped
+--- broken update: the new version cannot reach its price source
+starting the new miner beside the old one
+switched; old miner stays as a safety net for 15 s
+keeping the old miner until the new one has answered 3 real requests
+went back to the old miner: the new one failed on real requests
+--- move to the second server
+--- server A
+23:45:59 miner is running behind port 8091
+23:46:16 starting the new miner beside the old one
+23:46:19 switched; old miner stays as a safety net for 15 s
+23:46:34 keeping the old miner until the new one has answered 3 real requests
+23:46:46 update finished; old miner stopped
+23:46:47 starting the new miner beside the old one
+23:46:50 switched; old miner stays as a safety net for 15 s
+23:47:05 keeping the old miner until the new one has answered 3 real requests
+23:49:04 went back to the old miner: the new one failed on real requests
+--- server B
+23:49:14 miner is running behind port 8091
+23:49:14 chain allows the next address change in 42 blocks; waiting
+23:49:29 address published; the old server still answers anyone who has not moved
+23:49:29 0 of 3 validators have moved
+23:49:44 1 of 3 validators have moved
+23:49:52 2 of 3 validators have moved
+23:50:52 move finished; old server told to stop
+server A: Exited (0) 19 seconds ago
+  "stats": {
+    "requests": 47
+  },
+  "seen": {
+    "5EZXHmvnQEhK38dpUYDZVXWcxN3jHbfWPhuU8YvB1yuWFQg5": 17.3,
+    "5FRawFN4K8h1NRa13Yt2LHkzCsBuy8Y8EX7Dv2UwdLN3UVLF": 12.0,
+    "5CHqt9H5bUZDAZu2aqpkk7BfurWzaetZKYBHpbEJdKeWhRP8": 1.9
+RESULT {"validator": "ValFast", "requests": 49, "correct": 41, "bad": [[52.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 63.8, 0], [80.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 95.7, 0], [76.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 99.7, 0], [72.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 103.8, 0]], "by_address": {"172.30.0.10:8091": 32, "172.30.0.11:8091": 17}, "slowest_s": 119.9, "median_s": 26.3, "answer_mb": 3.1}
+RESULT {"validator": "ValMid", "requests": 49, "correct": 41, "bad": [[52.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 63.5, 0], [48.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 67.6, 0], [76.8, "172.30.0.10:8091", "time out or internal server error (process time is None)", 99.6, 0], [72.8, "172.30.0.10:8091", "time out or internal server error (process time is None)", 103.6, 0]], "by_address": {"172.30.0.10:8091": 33, "172.30.0.11:8091": 16}, "slowest_s": 119.7, "median_s": 34.3, "answer_mb": 3.1}
+RESULT {"validator": "ValSlow", "requests": 49, "correct": 41, "bad": [[52.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 63.4, 0], [48.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 67.5, 0], [76.8, "172.30.0.10:8091", "time out or internal server error (process time is None)", 99.5, 0], [65.7, "172.30.0.10:8091", "time out or internal server error (process time is None)", 110.6, 0]], "by_address": {"172.30.0.10:8091": 35, "172.30.0.11:8091": 14}, "slowest_s": 119.6, "median_s": 36.7, "answer_mb": 3.1}
+DONE

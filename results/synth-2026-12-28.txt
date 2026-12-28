@@ -1,0 +1,44 @@
+[(0, '26.993555729β', True), (1, '0.000000000β', False), (2, '79,015.461495146β', True), (3, '79,015.461495146β', True), (4, '79,015.461495146β', True)]
+--- good update
+start command: /synthenv/bin/python neurons/miner.py --netuid 2 --subtensor.network ws://172.30.0.5:9944 --wallet.name miner --wallet.hotkey default --wallet.path /wallets --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port} --blacklist.validator_min_stake 65000 --logging.logging_dir /tmp/l{port} --logging.info --logging.debug
+starting the new miner beside the old one
+trial: the new miner gets copies of real requests until it has answered 3
+switched; old miner stays as a safety net for 15 s
+update finished; old miner stopped
+--- broken update: the new version cannot reach its price source
+start command: env BINANCE_API_HOST=http://127.0.0.1:9 /synthenv/bin/python neurons/miner.py --netuid 2 --subtensor.network ws://172.30.0.5:9944 --wallet.name miner --wallet.hotkey default --wallet.path /wallets --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port} --blacklist.validator_min_stake 65000 --logging.logging_dir /tmp/l{port} --logging.info
+starting the new miner beside the old one
+trial: the new miner gets copies of real requests until it has answered 3
+kept the old miner: the new one failed 3 trial requests; no validator saw it
+--- move to the second server
+--- server A
+01:26:28 miner is running behind port 8091
+01:26:45 starting the new miner beside the old one
+01:26:49 trial: the new miner gets copies of real requests until it has answered 3
+01:27:14 switched; old miner stays as a safety net for 15 s
+01:27:30 update finished; old miner stopped
+01:27:31 starting the new miner beside the old one
+01:27:35 trial: the new miner gets copies of real requests until it has answered 3
+01:29:39 kept the old miner: the new one failed 3 trial requests; no validator saw it
+--- server B
+01:29:48 miner is running behind port 8091
+01:29:48 trial: the old server sends copies of real requests here until 3 are answered
+01:29:56 chain allows the next address change in 17 blocks; waiting
+01:30:04 address published; the old server still answers anyone who has not moved
+01:30:04 0 of 3 validators have moved
+01:30:11 1 of 3 validators have moved
+01:30:19 2 of 3 validators have moved
+01:30:26 3 of 3 validators have moved
+01:30:37 move finished; old server told to stop
+server A: Exited (0) About a minute ago
+  "stats": {
+    "requests": 57
+  },
+  "seen": {
+    "5EZXHmvnQEhK38dpUYDZVXWcxN3jHbfWPhuU8YvB1yuWFQg5": 6.2,
+    "5FRawFN4K8h1NRa13Yt2LHkzCsBuy8Y8EX7Dv2UwdLN3UVLF": 3.1,
+    "5CHqt9H5bUZDAZu2aqpkk7BfurWzaetZKYBHpbEJdKeWhRP8": 2.9
+RESULT {"validator": "ValFast", "requests": 54, "correct": 54, "bad": [], "by_address": {"172.30.0.10:8091": 35, "172.30.0.11:8091": 19}, "slowest_s": 24.9, "median_s": 2.6, "answer_mb": 3.1}
+RESULT {"validator": "ValMid", "requests": 54, "correct": 54, "bad": [], "by_address": {"172.30.0.10:8091": 36, "172.30.0.11:8091": 18}, "slowest_s": 27.0, "median_s": 5.8, "answer_mb": 3.1}
+RESULT {"validator": "ValSlow", "requests": 54, "correct": 54, "bad": [], "by_address": {"172.30.0.10:8091": 37, "172.30.0.11:8091": 17}, "slowest_s": 27.1, "median_s": 5.9, "answer_mb": 3.1}
+DONE 0

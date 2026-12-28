@@ -1,0 +1,57 @@
+hotkey     5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha
+subnet     753: registered as UID 6
+published  172.30.0.10:8091
+next address change allowed in 48 blocks (about 10 min); limit is 50 blocks
+--- good update
+starting the new miner beside the old one
+trial: the new miner gets copies of real requests until it has answered 3
+switched; old miner stays as a safety net for 15 s
+update finished; old miner stopped
+--- broken update: the new version fails every request
+starting the new miner beside the old one
+trial: the new miner gets copies of real requests until it has answered 3
+kept the old miner: the new one failed 3 trial requests; no validator saw it
+--- move to the second server
+--- server A
+00:26:03 miner is running behind port 8091
+00:26:34 starting the new miner beside the old one
+00:26:42 trial: the new miner gets copies of real requests until it has answered 3
+00:26:42 switched; old miner stays as a safety net for 15 s
+00:26:57 update finished; old miner stopped
+00:26:58 starting the new miner beside the old one
+00:27:05 trial: the new miner gets copies of real requests until it has answered 3
+00:27:06 kept the old miner: the new one failed 3 trial requests; no validator saw it
+--- server B
+00:27:25 miner is running behind port 8091
+00:27:25 trial: the old server sends copies of real requests here until 3 are answered
+00:27:27 chain allows the next address change in 41 blocks; waiting
+00:36:16 address published; the old server still answers anyone who has not moved
+00:36:16 2 of 3 validators have moved
+00:37:07 3 of 3 validators have moved
+00:37:37 move finished; old server told to stop
+server A: Exited (0) 6 minutes ago
+hotkey     5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha
+subnet     753: registered as UID 6
+published  172.30.0.11:8091
+next address change allowed in 10 blocks (about 2 min); limit is 50 blocks
+00:26:22 valslow now calls 172.30.0.10
+00:26:23 valfast now calls 172.30.0.10
+00:26:24 valmid now calls 172.30.0.10
+00:36:01 valfast now calls 172.30.0.11
+00:36:12 valmid now calls 172.30.0.11
+00:37:06 valslow now calls 172.30.0.11
+{
+ "requests": 6177,
+ "missed": 0,
+ "by_address": {
+  "valslow 172.30.0.10:8091": 1271,
+  "valfast 172.30.0.10:8091": 1142,
+  "valmid 172.30.0.10:8091": 1163,
+  "valfast 172.30.0.11:8091": 917,
+  "valmid 172.30.0.11:8091": 895,
+  "valslow 172.30.0.11:8091": 789
+ },
+ "failures": {},
+ "first_failures": []
+}
+DONE 0

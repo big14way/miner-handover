@@ -1,0 +1,46 @@
+registered ['5DcrnX', '5CA3on', '5EZXHm', '5FRawF', '5CHqt9']
+hotkey     5CA3onFpA75kRSgNkF6twsDeumSA5NhLhxQWSdraSEL8vScn
+subnet     2: registered as UID 1
+published  172.30.0.10:8091
+next address change allowed in 40 blocks (about 8 min); limit is 50 blocks
+--- same-server update
+start command: env BT_NO_PARSE_CLI_ARGS=false /old/bin/python neurons/miner.py --netuid 2 --subtensor.network ws://172.30.0.5:9944 --wallet.name miner --wallet.hotkey default --wallet.path /wallets --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port} --logging.logging_dir /tmp/l{port}
+starting the new miner beside the old one
+switched; old miner stays as a safety net for 8 s
+update finished; old miner stopped
+--- move to the second server
+--- server A
+01:21:46 miner is running behind port 8091
+01:22:03 starting the new miner beside the old one
+01:22:06 trial: the new miner gets copies of real requests until it has answered 3
+01:22:06 switched; old miner stays as a safety net for 8 s
+01:22:14 update finished; old miner stopped
+--- server B
+01:22:19 miner is running behind port 8091
+01:22:19 trial: the old server sends copies of real requests here until 3 are answered
+01:22:21 address published; the old server still answers anyone who has not moved
+01:22:21 0 of 3 validators have moved
+01:22:23 1 of 3 validators have moved
+01:22:30 2 of 3 validators have moved
+01:22:44 3 of 3 validators have moved
+01:22:54 move finished; old server told to stop
+server A: Exited (0) 36 seconds ago
+hotkey     5CA3onFpA75kRSgNkF6twsDeumSA5NhLhxQWSdraSEL8vScn
+subnet     2: registered as UID 1
+published  172.30.0.11:8091
+next address change allowed now; limit is 50 blocks
+{
+ "requests": 1144,
+ "missed": 0,
+ "by_address": {
+  "ValFast 172.30.0.10:8091": 120,
+  "ValMid 172.30.0.10:8091": 143,
+  "ValSlow 172.30.0.10:8091": 198,
+  "ValFast 172.30.0.11:8091": 262,
+  "ValMid 172.30.0.11:8091": 238,
+  "ValSlow 172.30.0.11:8091": 183
+ },
+ "failures": {},
+ "first_failures": []
+}
+DONE 0

@@ -2,11 +2,11 @@
 
 Miner Handover is a command-line tool for people who run Bittensor miners. It moves a running miner to new code or a new server without missing validator requests, and keeps the old version if the new one fails.
 
-On the public testnet, three validators sent 6,177 requests through a good update, a broken update and a server move. None were missed. [Results and how to check them](#test-results).
+On the public testnet, three validators sent 6,177 requests through a good update, a broken update and a server move. None were missed. [Results](#test-results), [raw log](results/testnet-2026-12-28.txt) and [the miner on the chain](#test-results).
 
-## Try it in a minute
+## Try it
 
-Needs Python 3.11 or later, on Linux or macOS. No wallet, chain or miner.
+Needs Python 3.11 or later, on Linux or macOS. No wallet, chain or miner. The install downloads the Bittensor SDK (about 160 MB in all); the demo then takes about 30 seconds.
 
 ```sh
 git clone https://github.com/big14way/miner-handover && cd miner-handover
@@ -46,7 +46,7 @@ Going back is slow too. After an address change, the chain refuses another one f
 
 ## How it is done today
 
-Bittensor's [mining guide](https://bittensor.com/docs/guides/mining) gives the right order for a move: start the miner on the new machine, publish the new address, wait until the old machine stops receiving validator traffic, then stop it. Done by hand, that means watching logs on two servers. For a code update on one server, the usual way is to restart the process, and requests fail while it loads.
+Bittensor's [mining guide](https://bittensor.com/docs/guides/mining) gives the right order for a move: start the miner on the new machine, publish the new address, wait until the old machine stops receiving validator traffic, then stop it. Done by hand, that means watching logs on two servers. For a code update on one server, the usual way is to restart the process, and requests fail while it loads. A process manager such as pm2 restarts a miner that stops; it does not keep the old version answering while the new one is tested.
 
 Handover carries out those steps and checks each one before the next. It also tests the new version on copies of real requests before any validator depends on it.
 
@@ -65,17 +65,19 @@ It works with miners on the v10 and v11 SDKs, because it runs as a separate prog
 
 | Chain | Miner | What happened to it | Correct answers |
 |---|---|---|---|
-| **Public testnet** | Official example miner | a good update, a broken update, then a move to a second server | **6,177 of 6,177** |
-| Local | [Synth](https://github.com/mode-network/synth-subnet) (subnet 50), published code | a good update, a broken update, then a move to a second server | **162 of 162** |
-| Local | Official example miner | a good update, then a move to a second server | **1,261 of 1,261** |
+| **Public testnet** | Official example miner | a good update, a broken update, then a move to a second server | **6,177 of 6,177** ([log](results/testnet-2026-12-28.txt)) |
+| Local | [Synth](https://github.com/mode-network/synth-subnet) (subnet 50), published code | a good update, a broken update, then a move to a second server | **162 of 162** ([log](results/synth-2026-12-28.txt)) |
+| Local | Official example miner | a good update, then a move to a second server | **1,144 of 1,144** ([log](results/example-miner-2026-12-28.txt)) |
 
 The Synth requests were sent and checked by Synth's own validator code. Each answer is 1,000 simulated price paths, about 3 MB, built from a live price. The broken update could not reach its price source. It failed its trial and no validator saw it.
 
-An earlier version of Handover had no trial and missed 24 of 147 Synth requests during the same broken update, because the new version took too long to fail. That is why the trial exists.
+An earlier version of Handover had no trial and missed 24 of 147 Synth requests during the same broken update, because the new version took too long to fail ([log](results/synth-before-trial-2026-12-28.txt)). That is why the trial exists.
 
 On testnet the chain made Handover wait its real 50 blocks, about 9 minutes, before the move. The validators re-read the address every 15, 40 and 90 seconds, and the last one was still calling the old server about a minute after the change. Handover kept the old server answering until it had moved.
 
 You can check the miner on the chain: testnet subnet 753, UID 6, hotkey `5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha`. Its published address is the second server's, `172.30.0.11:8091`. That is a private address, because both servers ran on one computer.
+
+The two local runs were repeated on the current version. The testnet run was made earlier the same day, before fixes to stopping, restarting and config edits.
 
 In the local runs blocks are 48 times faster, and the validators re-read the address every 5, 12 and 25 seconds.
 
@@ -83,7 +85,7 @@ In the local runs blocks are 48 times faster, and the validators re-read the add
 
 ## Set up
 
-Install it as in [the demo](#try-it-in-a-minute), then write a `handover.toml` next to it:
+Install it as in [the demo](#try-it), then write a `handover.toml` next to it:
 
 ```toml
 start = "python neurons/miner.py --netuid 1 --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port}"
@@ -100,10 +102,12 @@ Keep `{port}`, `{public_ip}` and `{public_port}` in the command. Handover fills 
 ```sh
 .venv/bin/handover check       # registration, published address, when it can next change
 .venv/bin/handover run         # start the miner behind the relay
-.venv/bin/handover update      # after pulling new code
+.venv/bin/handover update      # after pulling new code, or after editing `start`
 .venv/bin/handover update --start "python neurons/miner_v2.py --axon.port {port}"
 .venv/bin/handover status
 ```
+
+Handover remembers the start command of the last finished update and uses it after a restart, until you edit `start` in the file. Stop it with Ctrl-C, `handover stop` or a normal stop signal, and the miner stops too.
 
 On a new server, with the same hotkey file and its own `public_ip`:
 

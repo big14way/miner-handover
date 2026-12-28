@@ -44,7 +44,7 @@ def main():
     a = argparse.ArgumentParser(prog="handover", description="Move a running Bittensor miner without missing requests.")
     a.add_argument("-c", "--config", default="handover.toml")
     s = a.add_subparsers(dest="cmd", required=True)
-    s.add_parser("demo", help="see it work in half a minute: no chain, wallet or miner needed")
+    s.add_parser("demo", help="see it work in under a minute: no chain, wallet or miner needed")
     s.add_parser("run", help="run the miner behind the relay")
     t = s.add_parser("takeover", help="on a new server: take over from the address published on chain")
     t.add_argument("--stop-old", action="store_true", help="stop the old server once every validator has moved")

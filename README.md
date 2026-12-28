@@ -4,7 +4,7 @@ Miner Handover is a command-line tool for people who run Bittensor miners. It mo
 
 On the public testnet, three validators sent 6,177 requests through a good update, a broken update and a server move. None were missed. [Results and how to check them](#test-results).
 
-## See it work in half a minute
+## Try it in a minute
 
 Needs Python 3.11 or later, on Linux or macOS. No wallet, chain or miner.
 
@@ -42,7 +42,7 @@ Track 2, Developer Tools & Infrastructure. All the code was written during the h
 
 Validators only find a miner through the address it publishes on chain, and each validator re-reads that address in its own time. Stop the old miner too early and the slower validators keep calling a dead address.
 
-Going back is slow too. After an address change, the chain refuses another one for a set number of blocks. On 27 December 2026 that was 50 blocks (about 10 minutes) on 138 of 146 live subnets.
+Going back is slow too. After an address change, the chain refuses another one for a set number of blocks. On 27 December 2026 that was 50 blocks (about 10 minutes) on 138 of 146 live subnets. `.venv/bin/python scripts/address_limits.py` counts it again from the chain.
 
 ## How it is done today
 
@@ -79,11 +79,11 @@ You can check the miner on the chain: testnet subnet 753, UID 6, hotkey `5CDftHa
 
 In the local runs blocks are 48 times faster, and the validators re-read the address every 5, 12 and 25 seconds.
 
-Not tested yet: mainnet, two servers in different places on the internet, validators run by other people, and miners that need a GPU.
+**Not done yet:** mainnet, two servers in different places on the internet, validators run by other people, and miners that need a GPU.
 
 ## Set up
 
-Install it as in [the demo](#see-it-work-in-half-a-minute), then write a `handover.toml` next to it:
+Install it as in [the demo](#try-it-in-a-minute), then write a `handover.toml` next to it:
 
 ```toml
 start = "python neurons/miner.py --netuid 1 --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port}"

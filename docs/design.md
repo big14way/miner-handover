@@ -98,7 +98,6 @@ It has been tested with the official example miner on public testnet (subnet 753
 
 **Before the final submission, 19 January 2027**
 
-- Written pitch
 - Another check of the install and demo by someone starting from the README
 
 **After the hackathon**

@@ -4,11 +4,11 @@ Miner Handover is a command-line tool for people who run Bittensor miners. It mo
 
 On the public testnet, it took a miner through a good update, a broken update and a move between two real servers while three validators sent 7,092 requests over the internet. The changes caused none of them to fail. The miner's own replay check refused 11, and it does the same without Handover. [Results](#test-results), [raw log](results/internet-2026-12-28.txt) and [the miner on the chain](#test-results).
 
-**[Watch the demo video](https://youtu.be/EEAHi7F3IZc)** (2 min 15 s): an update by hand, the same update with Handover, a broken update, and the real server move.
+**[Watch the demo video](https://youtu.be/EEAHi7F3IZc)** (2 min 15 s): an update by hand, the same update with Handover, a broken update, and the real server move. [Pitch and go-to-market](docs/pitch.md). [Design and roadmap](docs/design.md).
 
 ## Try it
 
-Needs Python 3.11 or later, on Linux or macOS. No wallet, chain or miner. The install downloads the Bittensor SDK (about 160 MB in all); the demo then takes about 30 seconds.
+Needs Python 3.11 or later, on Linux or macOS. No wallet, chain or miner. The install downloads the Bittensor SDK (about 160 MB in all); the demo then takes 30 to 45 seconds.
 
 ```sh
 git clone https://github.com/big14way/miner-handover && cd miner-handover
@@ -56,8 +56,8 @@ Handover carries out those steps and checks each one before the next. It also te
 
 A small relay sits on the port validators call and passes their signed requests to your miner untouched.
 
-- **`handover update`** starts the new version beside the old one and gives it copies of real requests while the old one keeps answering. It takes over only after it has answered three of them. A version that fails its trial never reaches a validator. After the switch the old one stays ready until the new one has proved itself, and anything the new one fails is resent to it.
-- **`handover takeover`**, run on a new server, starts your miner there and asks the old server for copies of its requests as a trial. Then it waits until the chain allows the change and publishes the new address. The old server covers for the new one, and the move finishes only when every validator that used the old server has been answered by the new one.
+- **`handover update`** starts the new version beside the old one and gives it copies of real requests while the old one keeps answering. It takes over only after it has answered three of them. A version that crashes, returns errors or refuses requests the old one accepts fails its trial and never reaches a validator. After the switch the old one stays ready until the new one has proved itself, and anything the new one fails is resent to it.
+- **`handover takeover`**, run on a new server, starts your miner there and asks the old server for copies of its requests as a trial. Then it waits until the chain allows the change and publishes the new address. The old server covers for the new one, and the move finishes only when every validator the old server answered in the last 24 hours has been answered by the new one.
 
 It works with miners on the v10 and v11 SDKs, because it runs as a separate program and never re-signs a request.
 
@@ -84,11 +84,13 @@ A Bittensor miner refuses a request that arrives after a newer one from the same
 
 To check that Handover does not cause it, the same miner was called with and without Handover at the same moments, with 8% packet loss added. It refused 80 of 1,952 requests with Handover and 84 of 1,952 without, all for that reason ([script](tests/internet/direct_compare.py)).
 
+The log also shows 70 timeouts on a plain web server beside the miner. It was there to show when the connection itself was dropping requests.
+
 You can check the miner on the chain: testnet subnet 753, UID 6, hotkey `5CDftHaBJE6gaLmHYbo7oLYyuYBoBo6TvFSupkqs7NyTK6ha`. Its published address is the second server's, `56.228.27.35:8091`. The test is over and that server has been deleted, so it no longer answers.
 
-All runs are on the current version except the one-computer testnet run, made earlier the same day, before fixes to stopping, restarting and config edits.
+The two local runs are on the current version. The testnet runs were made earlier the same day. After them, Handover learned to fail a new version that refuses every request, to cancel an update, and to remember validators across a restart.
 
-In the local runs blocks are 48 times faster, and the validators re-read the address every 5, 12 and 25 seconds.
+In the local runs a block takes about 0.3 seconds instead of 12, and the validators re-read the address every 5, 12 and 25 seconds.
 
 **Not done yet:** mainnet, two servers in different countries, validators run by other people, and miners that need a GPU.
 
@@ -112,11 +114,26 @@ Keep `{port}`, `{public_ip}` and `{public_port}` in the command. Handover fills 
 .venv/bin/handover check       # registration, published address, when it can next change
 .venv/bin/handover run         # start the miner behind the relay
 .venv/bin/handover update      # after pulling new code, or after editing `start`
-.venv/bin/handover update --start "python neurons/miner_v2.py --axon.port {port}"
+.venv/bin/handover update --start "python neurons/miner_v2.py --netuid 1 --axon.port {port} --axon.external_ip {public_ip} --axon.external_port {public_port}"
+.venv/bin/handover cancel      # give up on a running update and keep the old version
 .venv/bin/handover status
 ```
 
 Handover remembers the start command of the last finished update and uses it after a restart, until you edit `start` in the file. Stop it with Ctrl-C, `handover stop` or a normal stop signal, and the miner stops too.
+
+To try your own miner on this computer without a wallet or chain, set `hotkey_uri = "//Test"` instead of `wallet` and `hotkey`. That key is public, so never use it on a real server.
+
+Other settings:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `network` | `"finney"` | `"test"` for testnet, or a chain address |
+| `miner_ports` | `[9101, 9102]` | the two local ports your miner takes turns using |
+| `trial_requests` | `3` | copies of real requests a new version must answer |
+| `watch_seconds` | `120` | how long the old version stays ready after a switch |
+| `check` | none | your own command that tests a new version; exit code 0 means good |
+
+Your miner's output is in `.handover/`, one log per port.
 
 On a new server, with the same hotkey file and its own `public_ip`:
 
@@ -132,8 +149,10 @@ On a new server, with the same hotkey file and its own `public_ip`:
 
 ## Limits
 
-- A trial needs real requests. On a quiet subnet, an update waits until enough have arrived.
-
+- Requests take slightly longer: about 1 ms more, for requests of 1 KB and 1 MB on one computer.
+- If Handover itself stops, validators get no answer until it is started again. Run it under pm2 or systemd. After a crash it cleans up the old miner process and starts it again.
+- The first setup needs one restart of your miner, because Handover takes over the port validators call.
+- A trial needs real requests. On a quiet subnet, an update waits until enough have arrived. `handover cancel` ends the wait.
 - During a trial your miner's work is done twice. If each request has a side effect, such as submitting a job, set `trial_requests = 0`.
 - An update needs room for two copies of the miner at once. If your GPU can't hold both, use a second server.
 - It sees errors and crashes, not wrong answers. Set `check` to a command that tests your miner's answers before the switch.

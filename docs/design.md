@@ -92,12 +92,13 @@ It has been tested with the official example miner on public testnet (subnet 753
 
 - Relay, updates, trials and server moves
 - A 30-second demo that needs no wallet or chain
+- [Demo video](https://youtu.be/EEAHi7F3IZc)
 - Tests on a local chain and on public testnet
 - A move between two real servers over the internet, on public testnet
 
 **Before the final submission, 19 January 2027**
 
-- Demo video and pitch
+- Written pitch
 - Another check of the install and demo by someone starting from the README
 
 **After the hackathon**

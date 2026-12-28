@@ -4,6 +4,8 @@ Miner Handover is a command-line tool for people who run Bittensor miners. It mo
 
 On the public testnet, it took a miner through a good update, a broken update and a move between two real servers while three validators sent 7,092 requests over the internet. The changes caused none of them to fail. The miner's own replay check refused 11, and it does the same without Handover. [Results](#test-results), [raw log](results/internet-2026-12-28.txt) and [the miner on the chain](#test-results).
 
+**[Watch the demo video](https://youtu.be/EEAHi7F3IZc)** (2 min 15 s): an update by hand, the same update with Handover, a broken update, and the real server move.
+
 ## Try it
 
 Needs Python 3.11 or later, on Linux or macOS. No wallet, chain or miner. The install downloads the Bittensor SDK (about 160 MB in all); the demo then takes about 30 seconds.
